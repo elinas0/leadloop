@@ -12,6 +12,7 @@ from .cleaning import clean_leads
 from .db import connect, db_path_from_env, init_db
 from .events import get_events
 from .importer import import_leads, read_csv
+from .pipeline import run_calls, run_demo, send_messages
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -62,6 +63,68 @@ def build_parser() -> argparse.ArgumentParser:
             "country code, for example NG or US "
             "(default: LEADLOOP_DEFAULT_COUNTRY)."
         ),
+    )
+
+    p_send = sub.add_parser(
+        "send",
+        help="Send the first email or SMS to new leads (demo mode: fake driver).",
+    )
+    p_send.add_argument(
+        "--channel",
+        choices=("email", "sms"),
+        default="email",
+        help="How to reach the lead (default: email).",
+    )
+    p_send.add_argument(
+        "--template",
+        default="first_touch",
+        help="Message template name (default: first_touch).",
+    )
+    p_send.add_argument(
+        "--limit",
+        type=int,
+        default=None,
+        help="Most leads to try in this run (default: all new leads).",
+    )
+    p_send.add_argument(
+        "--db",
+        type=Path,
+        default=None,
+        help="Path to the database file (default: LEADLOOP_DB or leadloop.db).",
+    )
+
+    p_call = sub.add_parser(
+        "call",
+        help="Call contacted leads that have a phone number (demo mode: fake driver).",
+    )
+    p_call.add_argument(
+        "--limit",
+        type=int,
+        default=None,
+        help="Most calls to start in this run (default: all contacted leads).",
+    )
+    p_call.add_argument(
+        "--db",
+        type=Path,
+        default=None,
+        help="Path to the database file (default: LEADLOOP_DB or leadloop.db).",
+    )
+
+    p_demo = sub.add_parser(
+        "demo",
+        help="Run the demo: first email, then calls, with fake drivers and no cost.",
+    )
+    p_demo.add_argument(
+        "--limit",
+        type=int,
+        default=None,
+        help="Most leads per step in this run (default: all).",
+    )
+    p_demo.add_argument(
+        "--db",
+        type=Path,
+        default=None,
+        help="Path to the database file (default: LEADLOOP_DB or leadloop.db).",
     )
 
     p_history = sub.add_parser("history", help="Show the history of one lead.")
@@ -166,6 +229,76 @@ def cmd_history(args: argparse.Namespace) -> int:
     return 0
 
 
+def _print_send_summary(db_path: Path, summary) -> None:
+    noun = "email address" if summary.channel == "email" else "phone number"
+    print(f"Sent with template '{summary.template}' over {summary.channel} in {db_path} (demo mode)")
+    print(f"  Sent: {summary.sent}")
+    print(f"  Skipped (no {noun}): {summary.skipped_no_address}")
+    print(f"  Failed: {summary.failed}")
+
+
+def _print_call_summary(db_path: Path, summary) -> None:
+    print(f"Calls started in {db_path} (demo mode)")
+    print(f"  Calls started: {summary.called}")
+    print(f"  Answered: {summary.answered}")
+    print(f"  Interested: {summary.interested}")
+    print(f"  Not interested: {summary.not_interested}")
+
+
+def cmd_send(args: argparse.Namespace) -> int:
+    db_path = args.db or Path(db_path_from_env())
+    conn = connect(db_path)
+    try:
+        init_db(conn)
+        try:
+            summary = send_messages(
+                conn,
+                channel=args.channel,
+                template=args.template,
+                limit=args.limit,
+            )
+        except ValueError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+    finally:
+        conn.close()
+    _print_send_summary(db_path, summary)
+    return 0
+
+
+def cmd_call(args: argparse.Namespace) -> int:
+    db_path = args.db or Path(db_path_from_env())
+    conn = connect(db_path)
+    try:
+        init_db(conn)
+        try:
+            summary = run_calls(conn, limit=args.limit)
+        except ValueError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+    finally:
+        conn.close()
+    _print_call_summary(db_path, summary)
+    return 0
+
+
+def cmd_demo(args: argparse.Namespace) -> int:
+    db_path = args.db or Path(db_path_from_env())
+    conn = connect(db_path)
+    try:
+        init_db(conn)
+        try:
+            send_summary, call_summary = run_demo(conn, limit=args.limit)
+        except ValueError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+    finally:
+        conn.close()
+    _print_send_summary(db_path, send_summary)
+    _print_call_summary(db_path, call_summary)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -174,6 +307,12 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_import(args)
     if args.command == "clean":
         return cmd_clean(args)
+    if args.command == "send":
+        return cmd_send(args)
+    if args.command == "call":
+        return cmd_call(args)
+    if args.command == "demo":
+        return cmd_demo(args)
     if args.command == "history":
         return cmd_history(args)
 

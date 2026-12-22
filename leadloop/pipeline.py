@@ -1,0 +1,256 @@
+"""The pipeline: send first contact, then run voice calls, and save the results.
+
+Demo mode uses the fake drivers, so the whole pipeline runs with no keys
+and no cost.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from dataclasses import dataclass, field
+
+from .drivers.base import EmailDriver, SMSDriver, VoiceDriver
+from .drivers.fake import FakeEmailDriver, FakeSMSDriver, FakeVoiceDriver
+from .events import add_event
+from .models import Lead, utc_now_iso
+
+# Email and SMS templates. Use {name}, {company} and {role} as placeholders.
+TEMPLATES = {
+    "first_touch": {
+        "subject": "Quick question for {company}",
+        "body": (
+            "Hi {name},\n\n"
+            "I am reaching out to {company} about following up with new leads "
+            "by email and AI voice calls.\n\n"
+            "Is that something you are looking at this quarter? "
+            "If it is useful, reply with a time and I will show you a short demo.\n\n"
+            "Thanks,\nElisha"
+        ),
+    },
+}
+
+
+class _Placeholders(dict):
+    """Fills an unknown placeholder with empty text instead of failing."""
+
+    def __missing__(self, key: str) -> str:
+        return ""
+
+
+def render_template(template_name: str, lead: Lead) -> tuple[str, str]:
+    """Return the (subject, body) for one lead, with the placeholders filled."""
+    if template_name not in TEMPLATES:
+        raise ValueError(
+            f"Unknown template: {template_name!r}. "
+            f"Use one of: {', '.join(sorted(TEMPLATES))}"
+        )
+    values = _Placeholders(
+        name=lead.name or "there",
+        company=lead.company or "your team",
+        role=lead.role or "",
+        email=lead.email,
+        phone=lead.phone,
+    )
+    template = TEMPLATES[template_name]
+    return (
+        template["subject"].format_map(values),
+        template["body"].format_map(values),
+    )
+
+
+def _lead_from_row(row: sqlite3.Row) -> Lead:
+    return Lead(
+        id=row["id"],
+        name=row["name"],
+        email=row["email"] or "",
+        phone=row["phone"] or "",
+        company=row["company"],
+        role=row["role"],
+        source=row["source"],
+        status=row["status"],
+        created_at=row["created_at"],
+        updated_at=row["updated_at"],
+    )
+
+
+def _check_limit(limit: int | None) -> None:
+    if limit is not None and limit < 1:
+        raise ValueError("--limit must be 1 or more.")
+
+
+@dataclass
+class SendSummary:
+    """What happened during one send run."""
+
+    channel: str
+    template: str
+    sent: int = 0
+    skipped_no_address: int = 0
+    failed: int = 0
+    lead_ids: list[int] = field(default_factory=list)
+
+
+@dataclass
+class CallSummary:
+    """What happened during one call run."""
+
+    called: int = 0
+    answered: int = 0
+    interested: int = 0
+    not_interested: int = 0
+    lead_ids: list[int] = field(default_factory=list)
+
+
+def send_messages(
+    conn: sqlite3.Connection,
+    channel: str = "email",
+    template: str = "first_touch",
+    limit: int | None = None,
+    driver: EmailDriver | SMSDriver | None = None,
+) -> SendSummary:
+    """Send the first email or SMS to leads with status ``new``.
+
+    - Only leads that have the needed address are sent (email or phone).
+    - Each sent lead gets an ``email_sent`` or ``sms_sent`` event and status
+      ``contacted``.
+    - ``limit`` is the most leads to try in this run.
+    - With no driver, the fake driver is used (demo mode).
+
+    This function commits.
+    """
+    if channel not in ("email", "sms"):
+        raise ValueError(f"Unknown channel: {channel!r}. Use 'email' or 'sms'.")
+    _check_limit(limit)
+    if template not in TEMPLATES:
+        raise ValueError(
+            f"Unknown template: {template!r}. "
+            f"Use one of: {', '.join(sorted(TEMPLATES))}"
+        )
+    if driver is None:
+        driver = FakeEmailDriver() if channel == "email" else FakeSMSDriver()
+
+    summary = SendSummary(channel=channel, template=template)
+    event_type = "email_sent" if channel == "email" else "sms_sent"
+
+    rows = conn.execute(
+        "SELECT * FROM leads WHERE status = 'new' ORDER BY id"
+    ).fetchall()
+
+    for row in rows:
+        if limit is not None and (summary.sent + summary.failed) >= limit:
+            break
+
+        lead = _lead_from_row(row)
+        address = lead.email if channel == "email" else lead.phone
+        if not address:
+            summary.skipped_no_address += 1
+            continue
+
+        subject, body = render_template(template, lead)
+        if channel == "email":
+            result = driver.send_email(address, subject, body)  # type: ignore[union-attr]
+            message = f"{template}: {subject}"
+        else:
+            result = driver.send_sms(address, body)  # type: ignore[union-attr]
+            message = f"{template}: {body.splitlines()[0]}"
+
+        if not result.ok:
+            summary.failed += 1
+            continue
+
+        conn.execute(
+            "UPDATE leads SET status = 'contacted', updated_at = ? WHERE id = ?",
+            (utc_now_iso(), lead.id),
+        )
+        add_event(conn, lead.id, event_type, message, channel=channel)
+        summary.sent += 1
+        summary.lead_ids.append(int(lead.id))
+
+    conn.commit()
+    return summary
+
+
+def run_calls(
+    conn: sqlite3.Connection,
+    limit: int | None = None,
+    driver: VoiceDriver | None = None,
+) -> CallSummary:
+    """Call leads with status ``contacted`` that have a phone number.
+
+    For each lead:
+    - write a ``call_started`` event, start the call, then write
+      ``call_answered`` (when the lead answers) and ``call_result`` events;
+    - set the lead status to ``called``.
+
+    The final status from the answers (interested or not interested) comes
+    in a later step. ``limit`` is the most calls to start in this run.
+    With no driver, the fake voice driver is used (demo mode).
+
+    This function commits.
+    """
+    _check_limit(limit)
+    if driver is None:
+        driver = FakeVoiceDriver()
+
+    summary = CallSummary()
+    rows = conn.execute(
+        "SELECT * FROM leads WHERE status = 'contacted' AND phone IS NOT NULL ORDER BY id"
+    ).fetchall()
+
+    for row in rows:
+        if limit is not None and summary.called >= limit:
+            break
+
+        lead = _lead_from_row(row)
+        add_event(
+            conn,
+            lead.id,
+            "call_started",
+            f"Ringing {lead.phone} (demo mode)",
+            channel="voice",
+        )
+        result = driver.start_call(lead)
+
+        if result.answered:
+            add_event(conn, lead.id, "call_answered", "Call answered", channel="voice")
+
+        answers_text = "; ".join(
+            f"{question} -> {answer}" for question, answer in result.answers
+        )
+        message = f"Outcome: {result.outcome or 'unknown'}."
+        if answers_text:
+            message += f" Answers: {answers_text}"
+        add_event(conn, lead.id, "call_result", message, channel="voice")
+
+        conn.execute(
+            "UPDATE leads SET status = 'called', updated_at = ? WHERE id = ?",
+            (utc_now_iso(), lead.id),
+        )
+
+        summary.called += 1
+        summary.lead_ids.append(int(lead.id))
+        if result.answered:
+            summary.answered += 1
+        if result.outcome == "interested":
+            summary.interested += 1
+        elif result.outcome == "not_interested":
+            summary.not_interested += 1
+
+    conn.commit()
+    return summary
+
+
+def run_demo(
+    conn: sqlite3.Connection,
+    limit: int | None = None,
+) -> tuple[SendSummary, CallSummary]:
+    """Run the whole demo with fake drivers: first email, then calls.
+
+    ``limit`` applies to the send run and to the call run separately.
+    This function commits.
+    """
+    send_summary = send_messages(
+        conn, channel="email", template="first_touch", limit=limit
+    )
+    call_summary = run_calls(conn, limit=limit)
+    return send_summary, call_summary

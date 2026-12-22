@@ -4,7 +4,7 @@
 
 `leadloop` is for small sales teams, agencies and automation builders who want a clear, self-hosted path from a lead list to a call result — with no lock-in to one vendor.
 
-> **Status:** in early development. The project skeleton, lead model, database, CSV import, list cleaning and the lead history work now. Drivers, calls, API and dashboard come next. See [Roadmap](#roadmap).
+> **Status:** in early development. Import, cleaning, the lead history and the full pipeline in **demo mode** (fake email, SMS and calls) work now. Real drivers, the API and the dashboard come next. See [Roadmap](#roadmap).
 
 ---
 
@@ -12,8 +12,8 @@
 
 1. **Import** leads from a CSV file. *(works now)*
 2. **Clean** the list: check email and phone format, make all phones one standard format (E.164), and flag bad rows. *(works now)*
-3. **Contact**: send the first email or SMS from a template.
-4. **Call**: run an AI voice agent with a short 2–3 question script and save the answers.
+3. **Contact**: send the first email or SMS from a template. *(works in demo mode)*
+4. **Call**: run an AI voice agent with a short 2–3 question script and save the answers. *(works in demo mode)*
 5. **Track**: every action is saved as an event, so each lead has a full history. *(works now)*
 6. **Show**: one dashboard lists all leads, their status and their full history.
 
@@ -83,15 +83,38 @@ Cleaned leads in leadloop.db
 
 (In the sample file, 8 leads have a phone number and 2 have email only.)
 
+Expected output for `leadloop send` (demo mode):
+
+```
+Sent with template 'first_touch' over email in leadloop.db (demo mode)
+  Sent: 10
+  Skipped (no email address): 0
+  Failed: 0
+```
+
+Expected output for `leadloop call --limit 10` (demo mode):
+
+```
+Calls started in leadloop.db (demo mode)
+  Calls started: 8
+  Answered: 8
+  Interested: 6
+  Not interested: 2
+```
+
 Expected output for `leadloop history 1`:
 
 ```
-Lead 1 — Ada Okafor (ada.okafor@example.com, +15550101001) [new]
+Lead 1 — Ada Okafor (ada.okafor@example.com, +15550101001) [called]
 2026-12-22T20:30:00+00:00  imported  Imported from example_list_a
 2026-12-22T20:31:00+00:00  cleaned  phone: +1 555 010 1001 -> +15550101001
+2026-12-22T20:32:00+00:00  email_sent via email  first_touch: Quick question for Northwind Dental
+2026-12-22T20:33:00+00:00  call_started via voice  Ringing +15550101001 (demo mode)
+2026-12-22T20:33:00+00:00  call_answered via voice  Call answered
+2026-12-22T20:33:00+00:00  call_result via voice  Outcome: interested. Answers: Are you still looking for help with this? -> Yes, we are still looking.; ...
 ```
 
-The times are in UTC and show when each action happened.
+The times are in UTC and show when each action happened. `leadloop demo` does the send step and the call step in one command.
 
 Use another database file with `--db mydata.db`, or set the `LEADLOOP_DB` setting. For local phone numbers that have no country code, add `--country NG` (or another two-letter code), or set `LEADLOOP_DEFAULT_COUNTRY`. `leadloop import --help`, `leadloop clean --help` and `leadloop history --help` show all options.
 
@@ -142,6 +165,30 @@ Header names are not case-sensitive. Extra columns are ignored. Missing columns 
 
 **Older database files** are updated by themselves: the `clean_note` column is added when it is missing.
 
+## Demo mode and the pipeline
+
+**Demo mode is the default.** It uses fake drivers: nothing leaves your computer, no account is needed, and nothing costs money. The fake drivers return fixed, repeatable results so the whole pipeline can run and be tested.
+
+**Lead flow:**
+
+```
+new  --send-->  contacted  --call-->  called
+```
+
+- `leadloop send [--channel email|sms] [--template first_touch] [--limit N]`
+  Sends the first message to leads with status `new`. Leads with no email (for email) or no phone (for SMS) are skipped and counted. Each sent lead gets an `email_sent` or `sms_sent` event and moves to `contacted`.
+- `leadloop call [--limit N]`
+  Calls leads with status `contacted` that have a phone number. Each call writes `call_started`, `call_answered` and `call_result` events, and the lead moves to `called`. Leads with email only stay `contacted`.
+- `leadloop demo [--limit N]`
+  Runs the first email step and then the call step, in one command.
+- `--limit N` is the most leads to try in that run. Without it, the command works on all matching leads. A second run never contacts or calls the same lead again.
+
+**Fake voice answers:** the fake voice driver asks three fixed questions and gives sample answers. It marks every third lead (by id) as not interested and the others as interested, so a demo shows a mix of outcomes. The outcome is written in the `call_result` event. The lead status stays `called` for now; setting the final status from the answers comes in the real voice step.
+
+**Templates:** `first_touch` is the only template for now. You can use `{name}`, `{company}` and `{role}` in the subject and body. When a field is empty, the message says `there` (for name) or `your team` (for company).
+
+**Drivers:** every outside service sits behind a small interface in `leadloop/drivers/base.py`. The fake versions are in `leadloop/drivers/fake.py`. The pipeline code does not know or care which driver it uses, so a real driver can be added later without changing the pipeline.
+
 ## Lead history (events)
 
 Every action on a lead is saved as one row in the `events` table. The rows for one lead, oldest first, are its history. Each event stores: `id`, `lead_id`, `type`, `channel` (empty for now), `message`, `created_at` (UTC).
@@ -165,7 +212,8 @@ Event types:
 
 | Folder | What it holds |
 |--------|---------------|
-| `leadloop/` | Python package: lead model (`models.py`), database (`db.py`), import (`importer.py`), cleaning (`cleaning.py`), events/history (`events.py`), command line (`cli.py`) |
+| `leadloop/` | Python package: lead model (`models.py`), database (`db.py`), import (`importer.py`), cleaning (`cleaning.py`), events/history (`events.py`), pipeline (`pipeline.py`), drivers (`drivers/`), command line (`cli.py`) |
+| `leadloop/drivers/` | The driver interfaces (`base.py`) and the fake drivers for demo mode (`fake.py`) |
 | `examples/` | Sample CSV with fake leads |
 | `tests/` | pytest tests for the model, database and import |
 | `web/` | React dashboard (planned) |
@@ -192,8 +240,8 @@ pytest
 - [x] SQLite database and sample file
 - [x] Cleaning: email and phone format check, bad-row flag, E.164 phone format
 - [x] Events table and lead history (`leadloop history`)
-- [ ] Fake drivers and demo mode
-- [ ] Lead status changes on contact and calls
+- [x] Fake drivers and demo mode (`send`, `call`, `demo`)
+- [x] Lead status changes on contact and calls
 - [ ] CI on GitHub
 - [ ] Real email (SMTP) and one SMS provider
 - [ ] One real AI voice provider
