@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "leadloop"
+version = "0.1.0"
+description = "Open-source lead-to-call automation: import leads, clean lists, send first contact, run AI voice calls, and track results."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Elisha Enaruvbe", email = "oroboeli@gmail.com" }]
+keywords = ["lead-generation", "automation", "voice-ai", "crm", "python"]
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[project.scripts]
+leadloop = "leadloop.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["leadloop*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -1,0 +1,75 @@
+"""SQLite database: connection, schema, and saving leads."""
+
+from __future__ import annotations
+
+import os
+import sqlite3
+from pathlib import Path
+
+from .models import Lead, utc_now_iso
+
+DEFAULT_DB_PATH = "leadloop.db"
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS leads (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    name       TEXT NOT NULL DEFAULT '',
+    email      TEXT,
+    phone      TEXT,
+    company    TEXT NOT NULL DEFAULT '',
+    role       TEXT NOT NULL DEFAULT '',
+    source     TEXT NOT NULL DEFAULT '',
+    status     TEXT NOT NULL DEFAULT 'new',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+-- One lead per email address and one lead per phone number.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_leads_email ON leads(email) WHERE email IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_leads_phone ON leads(phone) WHERE phone IS NOT NULL;
+"""
+
+
+def db_path_from_env() -> str:
+    """Return the database path from LEADLOOP_DB, or the default file name."""
+    return os.environ.get("LEADLOOP_DB") or DEFAULT_DB_PATH
+
+
+def connect(path: str | Path) -> sqlite3.Connection:
+    """Open the SQLite database and return the connection."""
+    conn = sqlite3.connect(str(path))
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    return conn
+
+
+def init_db(conn: sqlite3.Connection) -> None:
+    """Create the tables and indexes if they do not exist yet."""
+    conn.executescript(SCHEMA)
+    conn.commit()
+
+
+def insert_lead(conn: sqlite3.Connection, lead: Lead) -> int:
+    """Save one lead and return its new id. The caller commits."""
+    now = utc_now_iso()
+    lead.created_at = lead.created_at or now
+    lead.updated_at = now
+    cur = conn.execute(
+        """
+        INSERT INTO leads (name, email, phone, company, role, source, status, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            lead.name,
+            lead.email or None,
+            lead.phone or None,
+            lead.company,
+            lead.role,
+            lead.source,
+            lead.status,
+            lead.created_at,
+            lead.updated_at,
+        ),
+    )
+    lead.id = cur.lastrowid
+    return int(cur.lastrowid)

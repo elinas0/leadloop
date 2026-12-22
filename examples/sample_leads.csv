@@ -1,0 +1,11 @@
+name,email,phone,company,role,source
+Ada Okafor,ada.okafor@example.com,+1 555 010 1001,Northwind Dental,Office Manager,example_list_a
+Ben Carter,ben.carter@example.com,+1 555 010 1002,Northwind Dental,Practice Owner,example_list_a
+Chidi Nwosu,chidi.nwosu@example.org,+1 555 010 1003,Bluewave Roofing,Operations Lead,example_list_a
+Dana Ellis,dana.ellis@example.net,+1 555 010 1004,Bluewave Roofing,Owner,example_list_a
+Efe Adeyemi,efe.adeyemi@example.com,+1 555 010 1005,Greenline Movers,Sales Manager,example_list_a
+Funke Balogun,funke.balogun@example.com,,Greenline Movers,Founder,example_list_b
+Grace Liu,grace.liu@example.org,+1 555 010 1007,Summit Home Care,Intake Coordinator,example_list_b
+Hassan Musa,hassan.musa@example.com,+1 555 010 1008,Summit Home Care,Director,example_list_b
+Ifeoma Obi,ifeoma.obi@example.com,+1 555 010 1009,Pinecrest Plumbing,Office Admin,example_list_b
+James Park,james.park@example.com,,Pinecrest Plumbing,General Manager,example_list_b

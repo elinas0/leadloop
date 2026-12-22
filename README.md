@@ -1,0 +1,142 @@
+# leadloop
+
+**Open-source lead-to-call automation.** Import a list of leads, clean it, send the first message, run a short AI voice call, and see every result on one dashboard.
+
+`leadloop` is for small sales teams, agencies and automation builders who want a clear, self-hosted path from a lead list to a call result — with no lock-in to one vendor.
+
+> **Status:** in early development. The project skeleton, lead model, database and CSV import work now. Cleaning, drivers, calls, API and dashboard come next. See [Roadmap](#roadmap).
+
+---
+
+## What it does
+
+1. **Import** leads from a CSV file. *(works now)*
+2. **Clean** the list: check email and phone format, flag bad rows, standard phone format.
+3. **Contact**: send the first email or SMS from a template.
+4. **Call**: run an AI voice agent with a short 2–3 question script and save the answers.
+5. **Track**: every action is saved as an event, and the lead status moves forward.
+6. **Show**: one dashboard lists all leads, their status and their full history.
+
+```
+ CSV / openleads output
+          |
+          v
+   +--------------+     +-----------+     +-------------+
+   | Import and   | --> |  Drivers  | --> |   Events    |
+   | Clean        |     | email/SMS |     |   and       |
+   | (dedupe,     |     | + voice   |     |   Statuses  |
+   |  check)      |     | (or fake) |     |             |
+   +--------------+     +-----------+     +------+------+
+                                                |
+                                                v
+                                        +---------------+
+                                        |   Dashboard   |
+                                        | (React + API) |
+                                        +---------------+
+```
+
+## Quick start (what works today)
+
+Needs Python 3.10 or newer.
+
+```bash
+git clone https://github.com/elinas0/leadloop.git
+cd leadloop
+python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
+pip install -e .
+leadloop --version
+leadloop import examples/sample_leads.csv
+```
+
+Expected output:
+
+```
+Imported examples/sample_leads.csv into leadloop.db
+  Rows read: 10
+  Added: 10
+  Duplicates skipped: 0
+```
+
+Run the same command again. No lead is added twice:
+
+```
+  Rows read: 10
+  Added: 0
+  Duplicates skipped: 10
+```
+
+Use another database file with `--db mydata.db`, or set the `LEADLOOP_DB` setting. `leadloop import --help` shows all options.
+
+You can also run it without installing: `python -m leadloop import examples/sample_leads.csv`.
+
+## CSV format
+
+One lead per row. The header must contain at least one of these columns:
+
+| Column | Meaning | Also accepted as |
+|--------|---------|------------------|
+| `name` | Person's name | `full_name`, `fullname`, `contact_name` |
+| `email` | Email address | `e_mail`, `email_address` |
+| `phone` | Phone number | `phone_number`, `phone_no`, `mobile` |
+| `company` | Company name | `organization`, `company_name` |
+| `role` | Job title | `job_title`, `title`, `position` |
+| `source` | Where the lead came from | — |
+
+Header names are not case-sensitive. Extra columns are ignored. Missing columns are stored as empty text.
+
+**Duplicates:** a row is skipped when its email or its phone number is already saved, from an earlier import or from an earlier row in the same file. Email addresses are compared in lower case.
+**No contact:** a row with no email and no phone is skipped and counted in the output. Empty rows are skipped too.
+
+## How the parts fit
+
+| Folder | What it holds |
+|--------|---------------|
+| `leadloop/` | Python package: lead model (`models.py`), database (`db.py`), import (`importer.py`), command line (`cli.py`) |
+| `examples/` | Sample CSV with fake leads |
+| `tests/` | pytest tests for the model, database and import |
+| `web/` | React dashboard (planned) |
+
+**Database:** SQLite, one file (`leadloop.db` by default). The `leads` table has: `id`, `name`, `email`, `phone`, `company`, `role`, `source`, `status`, `created_at`, `updated_at`. Email and phone are unique where present.
+
+**Lead statuses:** `new`, `bad_data`, `contacted`, `called`, `interested`, `not_interested`, `do_not_call`.
+
+**Drivers (planned):** every outside service sits behind a small file with the same functions. Demo mode uses fake files. You switch to a real service with one setting. To add a provider, copy a driver file and fill in the same functions.
+
+## Tests
+
+```bash
+pip install -e ".[dev]"
+pytest
+```
+
+## Roadmap
+
+- [x] Project skeleton, CLI and lead model
+- [x] CSV import with duplicate check
+- [x] SQLite database and sample file
+- [ ] Cleaning: email and phone format check, bad-row flag, E.164 phone format
+- [ ] Events table and lead status changes
+- [ ] Fake drivers and demo mode
+- [ ] CI on GitHub
+- [ ] Real email (SMTP) and one SMS provider
+- [ ] One real AI voice provider
+- [ ] API routes (FastAPI)
+- [ ] Dashboard (React)
+- [ ] Docker Compose, screenshots and demo video
+
+See `Leadloop-Project-Plan.md` for the full plan.
+
+## Safety and limits
+
+- Never call people without consent in live mode. Use the do-not-call list.
+- Calls only start inside the allowed local hours.
+- Message rates are limited to protect your sender name.
+- No secrets, real phone numbers or personal data in the repo. Examples use fake data.
+
+## Licence
+
+MIT. See [LICENSE](LICENSE).
+
+---
+
+Built by [Elisha Enaruvbe](https://github.com/elinas0).
