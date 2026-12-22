@@ -12,6 +12,7 @@ import re
 import sqlite3
 from dataclasses import dataclass
 
+from .events import add_event
 from .models import normalize_email, utc_now_iso
 
 # Country codes for local phone numbers that have no country code.
@@ -183,7 +184,7 @@ def clean_leads(conn: sqlite3.Connection, default_country: str | None = None) ->
         if r["id"] not in scope_ids
     }
 
-    plan: list[tuple[int, str | None, str | None, str, str, bool]] = []
+    plan: list[tuple[int, str | None, str | None, str, str, bool, str]] = []
 
     for row in rows:
         summary.checked += 1
@@ -250,7 +251,20 @@ def clean_leads(conn: sqlite3.Connection, default_country: str | None = None) ->
         )
         if changed:
             summary.updated += 1
-        plan.append((lead_id, new_email, new_phone, status, note, changed))
+
+        # A short history line for each change, for example:
+        # "phone: +1 555 010 1001 -> +15550101001".
+        changes: list[str] = []
+        if (new_email or "") != old_email:
+            changes.append(f"email: {old_email} -> {new_email}" if new_email else "email removed")
+        if (new_phone or "") != old_phone:
+            changes.append(f"phone: {old_phone} -> {new_phone}" if new_phone else "phone removed")
+        if status != row["status"]:
+            changes.append(f"status: {row['status']} -> {status}")
+        event_message = "; ".join(changes)
+        if notes:
+            event_message = f"{event_message} ({'; '.join(notes)})" if event_message else f"({'; '.join(notes)})"
+        plan.append((lead_id, new_email, new_phone, status, note, changed, event_message))
 
     # Save in two steps. First clear the in-scope rows, so a phone or email
     # that moves from one spelling to another never breaks the unique index.
@@ -259,13 +273,14 @@ def clean_leads(conn: sqlite3.Connection, default_country: str | None = None) ->
         "UPDATE leads SET email = NULL, phone = NULL WHERE id = ?",
         [(lead_id,) for lead_id, *_ in plan],
     )
-    for lead_id, new_email, new_phone, status, note, changed in plan:
+    for lead_id, new_email, new_phone, status, note, changed, event_message in plan:
         if changed:
             conn.execute(
                 "UPDATE leads SET email = ?, phone = ?, status = ?, clean_note = ?, updated_at = ? "
                 "WHERE id = ?",
                 (new_email, new_phone, status, note, utc_now_iso(), lead_id),
             )
+            add_event(conn, lead_id, "cleaned", event_message)
         else:
             conn.execute(
                 "UPDATE leads SET email = ?, phone = ? WHERE id = ?",

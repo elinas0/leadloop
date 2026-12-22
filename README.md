@@ -4,7 +4,7 @@
 
 `leadloop` is for small sales teams, agencies and automation builders who want a clear, self-hosted path from a lead list to a call result — with no lock-in to one vendor.
 
-> **Status:** in early development. The project skeleton, lead model, database, CSV import and list cleaning work now. Drivers, calls, API and dashboard come next. See [Roadmap](#roadmap).
+> **Status:** in early development. The project skeleton, lead model, database, CSV import, list cleaning and the lead history work now. Drivers, calls, API and dashboard come next. See [Roadmap](#roadmap).
 
 ---
 
@@ -14,7 +14,7 @@
 2. **Clean** the list: check email and phone format, make all phones one standard format (E.164), and flag bad rows. *(works now)*
 3. **Contact**: send the first email or SMS from a template.
 4. **Call**: run an AI voice agent with a short 2–3 question script and save the answers.
-5. **Track**: every action is saved as an event, and the lead status moves forward.
+5. **Track**: every action is saved as an event, so each lead has a full history. *(works now)*
 6. **Show**: one dashboard lists all leads, their status and their full history.
 
 ```
@@ -47,6 +47,7 @@ pip install -e .
 leadloop --version
 leadloop import examples/sample_leads.csv
 leadloop clean
+leadloop history 1
 ```
 
 Expected output for the import:
@@ -82,7 +83,17 @@ Cleaned leads in leadloop.db
 
 (In the sample file, 8 leads have a phone number and 2 have email only.)
 
-Use another database file with `--db mydata.db`, or set the `LEADLOOP_DB` setting. For local phone numbers that have no country code, add `--country NG` (or another two-letter code), or set `LEADLOOP_DEFAULT_COUNTRY`. `leadloop import --help` and `leadloop clean --help` show all options.
+Expected output for `leadloop history 1`:
+
+```
+Lead 1 — Ada Okafor (ada.okafor@example.com, +15550101001) [new]
+2026-12-22T20:30:00+00:00  imported  Imported from example_list_a
+2026-12-22T20:31:00+00:00  cleaned  phone: +1 555 010 1001 -> +15550101001
+```
+
+The times are in UTC and show when each action happened.
+
+Use another database file with `--db mydata.db`, or set the `LEADLOOP_DB` setting. For local phone numbers that have no country code, add `--country NG` (or another two-letter code), or set `LEADLOOP_DEFAULT_COUNTRY`. `leadloop import --help`, `leadloop clean --help` and `leadloop history --help` show all options.
 
 You can also run it without installing: `python -m leadloop import examples/sample_leads.csv`.
 
@@ -131,16 +142,37 @@ Header names are not case-sensitive. Extra columns are ignored. Missing columns 
 
 **Older database files** are updated by themselves: the `clean_note` column is added when it is missing.
 
+## Lead history (events)
+
+Every action on a lead is saved as one row in the `events` table. The rows for one lead, oldest first, are its history. Each event stores: `id`, `lead_id`, `type`, `channel` (empty for now), `message`, `created_at` (UTC).
+
+Event types:
+
+| Type | When it is written | Now |
+|------|--------------------|-----|
+| `imported` | A lead is added from a CSV file. Message example: `Imported from example_list_a` | yes |
+| `cleaned` | `leadloop clean` changes an email, phone or status. Message example: `phone: +1 555 010 1001 -> +15550101001` | yes |
+| `email_sent`, `sms_sent` | First contact sent | later |
+| `call_started`, `call_answered`, `call_result` | Voice call steps | later |
+| `note` | A person adds a free-text note | later |
+
+**What makes a `cleaned` event:** one event is written for each lead that `leadloop clean` changes. The message lists every change, for example `email removed (invalid email)` or `email removed; phone removed; status: new -> bad_data (invalid email; invalid phone)`. A clean run that changes nothing writes no events. An import that skips a duplicate or bad row writes no event.
+
+**Show a history:** `leadloop history <lead_id>`. It prints the lead, its contact details and status, and each event with its time. When a lead is deleted, its events are deleted too.
+
+
 ## How the parts fit
 
 | Folder | What it holds |
 |--------|---------------|
-| `leadloop/` | Python package: lead model (`models.py`), database (`db.py`), import (`importer.py`), cleaning (`cleaning.py`), command line (`cli.py`) |
+| `leadloop/` | Python package: lead model (`models.py`), database (`db.py`), import (`importer.py`), cleaning (`cleaning.py`), events/history (`events.py`), command line (`cli.py`) |
 | `examples/` | Sample CSV with fake leads |
 | `tests/` | pytest tests for the model, database and import |
 | `web/` | React dashboard (planned) |
 
 **Database:** SQLite, one file (`leadloop.db` by default). The `leads` table has: `id`, `name`, `email`, `phone`, `company`, `role`, `source`, `status`, `clean_note`, `created_at`, `updated_at`. Email and phone are unique where present. `clean_note` holds a short reason when a value was cleared or the row was marked `bad_data`.
+
+**Events table:** `id`, `lead_id`, `type`, `channel`, `message`, `created_at`. Each row belongs to one lead. Deleting a lead deletes its events.
 
 **Lead statuses:** `new`, `bad_data`, `contacted`, `called`, `interested`, `not_interested`, `do_not_call`.
 
@@ -159,8 +191,9 @@ pytest
 - [x] CSV import with duplicate check
 - [x] SQLite database and sample file
 - [x] Cleaning: email and phone format check, bad-row flag, E.164 phone format
-- [ ] Events table and lead status changes
+- [x] Events table and lead history (`leadloop history`)
 - [ ] Fake drivers and demo mode
+- [ ] Lead status changes on contact and calls
 - [ ] CI on GitHub
 - [ ] Real email (SMTP) and one SMS provider
 - [ ] One real AI voice provider

@@ -28,6 +28,18 @@ CREATE TABLE IF NOT EXISTS leads (
 -- One lead per email address and one lead per phone number.
 CREATE UNIQUE INDEX IF NOT EXISTS idx_leads_email ON leads(email) WHERE email IS NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_leads_phone ON leads(phone) WHERE phone IS NOT NULL;
+
+-- One row for each action on a lead. The rows are the lead's history.
+CREATE TABLE IF NOT EXISTS events (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    lead_id    INTEGER NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
+    type       TEXT NOT NULL,
+    channel    TEXT NOT NULL DEFAULT '',
+    message    TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_events_lead ON events(lead_id, id);
 """
 
 
@@ -45,7 +57,10 @@ def connect(path: str | Path) -> sqlite3.Connection:
 
 
 def init_db(conn: sqlite3.Connection) -> None:
-    """Create the tables and indexes if they do not exist yet, and add new columns to old files."""
+    """Create the tables and indexes if they do not exist yet, and add new columns to old files.
+
+    Older database files get the ``clean_note`` column and the ``events`` table.
+    """
     conn.executescript(SCHEMA)
     columns = {row["name"] for row in conn.execute("PRAGMA table_info(leads)")}
     if "clean_note" not in columns:

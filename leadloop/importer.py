@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .db import insert_lead
+from .events import add_event
 from .models import Lead, normalize_email
 
 # The lead fields that a CSV file may contain.
@@ -131,7 +132,9 @@ def import_leads(
             role=row.get("role", ""),
             source=row.get("source", "") or source,
         )
-        insert_lead(conn, lead)
+        lead_id = insert_lead(conn, lead)
+        message = f"Imported from {lead.source}" if lead.source else "Imported"
+        add_event(conn, lead_id, "imported", message)
 
         if email:
             existing_emails.add(email)

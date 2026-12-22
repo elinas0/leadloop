@@ -10,6 +10,7 @@ from pathlib import Path
 from . import __version__
 from .cleaning import clean_leads
 from .db import connect, db_path_from_env, init_db
+from .events import get_events
 from .importer import import_leads, read_csv
 
 
@@ -61,6 +62,15 @@ def build_parser() -> argparse.ArgumentParser:
             "country code, for example NG or US "
             "(default: LEADLOOP_DEFAULT_COUNTRY)."
         ),
+    )
+
+    p_history = sub.add_parser("history", help="Show the history of one lead.")
+    p_history.add_argument("lead_id", type=int, help="The lead number shown in the id column.")
+    p_history.add_argument(
+        "--db",
+        type=Path,
+        default=None,
+        help="Path to the database file (default: LEADLOOP_DB or leadloop.db).",
     )
     return parser
 
@@ -122,6 +132,40 @@ def cmd_clean(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_history(args: argparse.Namespace) -> int:
+    db_path = args.db or Path(db_path_from_env())
+    conn = connect(db_path)
+    try:
+        init_db(conn)
+        lead = conn.execute(
+            "SELECT id, name, email, phone, status FROM leads WHERE id = ?",
+            (args.lead_id,),
+        ).fetchone()
+        if lead is None:
+            print(f"Error: no lead with id {args.lead_id}", file=sys.stderr)
+            return 1
+        events = get_events(conn, args.lead_id)
+    finally:
+        conn.close()
+
+    contacts = ", ".join(value for value in (lead["email"], lead["phone"]) if value)
+    print(
+        f"Lead {lead['id']} — {lead['name'] or '(no name)'} "
+        f"({contacts or 'no contact details'}) [{lead['status']}]"
+    )
+    if not events:
+        print("  No events.")
+        return 0
+    for event in events:
+        line = f"{event.created_at}  {event.type}"
+        if event.channel:
+            line += f" via {event.channel}"
+        if event.message:
+            line += f"  {event.message}"
+        print(line)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -130,6 +174,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_import(args)
     if args.command == "clean":
         return cmd_clean(args)
+    if args.command == "history":
+        return cmd_history(args)
 
     parser.print_help()
     return 0
