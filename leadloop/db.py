@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS leads (
     role       TEXT NOT NULL DEFAULT '',
     source     TEXT NOT NULL DEFAULT '',
     status     TEXT NOT NULL DEFAULT 'new',
+    clean_note TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -44,8 +45,11 @@ def connect(path: str | Path) -> sqlite3.Connection:
 
 
 def init_db(conn: sqlite3.Connection) -> None:
-    """Create the tables and indexes if they do not exist yet."""
+    """Create the tables and indexes if they do not exist yet, and add new columns to old files."""
     conn.executescript(SCHEMA)
+    columns = {row["name"] for row in conn.execute("PRAGMA table_info(leads)")}
+    if "clean_note" not in columns:
+        conn.execute("ALTER TABLE leads ADD COLUMN clean_note TEXT NOT NULL DEFAULT ''")
     conn.commit()
 
 

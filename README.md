@@ -4,14 +4,14 @@
 
 `leadloop` is for small sales teams, agencies and automation builders who want a clear, self-hosted path from a lead list to a call result — with no lock-in to one vendor.
 
-> **Status:** in early development. The project skeleton, lead model, database and CSV import work now. Cleaning, drivers, calls, API and dashboard come next. See [Roadmap](#roadmap).
+> **Status:** in early development. The project skeleton, lead model, database, CSV import and list cleaning work now. Drivers, calls, API and dashboard come next. See [Roadmap](#roadmap).
 
 ---
 
 ## What it does
 
 1. **Import** leads from a CSV file. *(works now)*
-2. **Clean** the list: check email and phone format, flag bad rows, standard phone format.
+2. **Clean** the list: check email and phone format, make all phones one standard format (E.164), and flag bad rows. *(works now)*
 3. **Contact**: send the first email or SMS from a template.
 4. **Call**: run an AI voice agent with a short 2–3 question script and save the answers.
 5. **Track**: every action is saved as an event, and the lead status moves forward.
@@ -46,9 +46,10 @@ python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\act
 pip install -e .
 leadloop --version
 leadloop import examples/sample_leads.csv
+leadloop clean
 ```
 
-Expected output:
+Expected output for the import:
 
 ```
 Imported examples/sample_leads.csv into leadloop.db
@@ -57,7 +58,7 @@ Imported examples/sample_leads.csv into leadloop.db
   Duplicates skipped: 0
 ```
 
-Run the same command again. No lead is added twice:
+Run the same import again. No lead is added twice:
 
 ```
   Rows read: 10
@@ -65,7 +66,23 @@ Run the same command again. No lead is added twice:
   Duplicates skipped: 10
 ```
 
-Use another database file with `--db mydata.db`, or set the `LEADLOOP_DB` setting. `leadloop import --help` shows all options.
+Expected output for `leadloop clean`:
+
+```
+Cleaned leads in leadloop.db
+  Checked: 10
+  Clean: 10
+  Marked bad_data: 0
+  Emails fixed: 0
+  Emails removed: 0
+  Phones fixed: 8
+  Phones removed: 0
+  Rows updated: 8
+```
+
+(In the sample file, 8 leads have a phone number and 2 have email only.)
+
+Use another database file with `--db mydata.db`, or set the `LEADLOOP_DB` setting. For local phone numbers that have no country code, add `--country NG` (or another two-letter code), or set `LEADLOOP_DEFAULT_COUNTRY`. `leadloop import --help` and `leadloop clean --help` show all options.
 
 You can also run it without installing: `python -m leadloop import examples/sample_leads.csv`.
 
@@ -87,16 +104,43 @@ Header names are not case-sensitive. Extra columns are ignored. Missing columns 
 **Duplicates:** a row is skipped when its email or its phone number is already saved, from an earlier import or from an earlier row in the same file. Email addresses are compared in lower case.
 **No contact:** a row with no email and no phone is skipped and counted in the output. Empty rows are skipped too.
 
+## Cleaning rules (`leadloop clean`)
+
+`leadloop clean` checks every lead with status `new` or `bad_data`. It does not touch other leads, for example leads already contacted.
+
+**Email**
+- Spaces are trimmed and letters become lower case.
+- The format is checked: one `@`, a valid name part, a domain with at least one dot, and a last part of 2 or more letters (for example `.com`).
+- An invalid email is cleared from the lead, and the note says `invalid email`.
+
+**Phone**
+- Every good phone number becomes **E.164**: a `+`, the country code, and the number with no spaces, dashes or brackets. Example: `0803 123 4567` with `--country NG` becomes `+2348031234567`.
+- Numbers that start with `+` or `00` are read as international.
+- Local numbers need `--country` (or `LEADLOOP_DEFAULT_COUNTRY`), for example `NG`, `US`, `GB`, `GH`, `KE`, `ZA`, `IN`, `CA`, `AU`, `DE`, `FR`, `IE`, `PH`, `PK`. A leading `0` is removed. A local number with no country setting is not valid.
+- A number is valid when it has 8 to 15 digits after the `+`, and the first digit is not `0`.
+- An invalid phone is cleared from the lead, and the note says `invalid phone`.
+
+**One contact, one lead**
+- If a cleaned email or phone is already used by another lead, it is cleared from the later lead, and the note says `email already used by another lead` or `phone already used by another lead`. The lead with the lower row number keeps it.
+
+**Bad rows**
+- A lead with no usable email and no usable phone gets status `bad_data`. The `clean_note` column says why (for example `invalid email; invalid phone`).
+- If a later clean finds good contact details, the lead goes back to `new`.
+
+**Changes are counted.** The command prints how many emails and phones were fixed or removed, and how many rows changed. Running `leadloop clean` two times in a row changes nothing the second time.
+
+**Older database files** are updated by themselves: the `clean_note` column is added when it is missing.
+
 ## How the parts fit
 
 | Folder | What it holds |
 |--------|---------------|
-| `leadloop/` | Python package: lead model (`models.py`), database (`db.py`), import (`importer.py`), command line (`cli.py`) |
+| `leadloop/` | Python package: lead model (`models.py`), database (`db.py`), import (`importer.py`), cleaning (`cleaning.py`), command line (`cli.py`) |
 | `examples/` | Sample CSV with fake leads |
 | `tests/` | pytest tests for the model, database and import |
 | `web/` | React dashboard (planned) |
 
-**Database:** SQLite, one file (`leadloop.db` by default). The `leads` table has: `id`, `name`, `email`, `phone`, `company`, `role`, `source`, `status`, `created_at`, `updated_at`. Email and phone are unique where present.
+**Database:** SQLite, one file (`leadloop.db` by default). The `leads` table has: `id`, `name`, `email`, `phone`, `company`, `role`, `source`, `status`, `clean_note`, `created_at`, `updated_at`. Email and phone are unique where present. `clean_note` holds a short reason when a value was cleared or the row was marked `bad_data`.
 
 **Lead statuses:** `new`, `bad_data`, `contacted`, `called`, `interested`, `not_interested`, `do_not_call`.
 
@@ -114,7 +158,7 @@ pytest
 - [x] Project skeleton, CLI and lead model
 - [x] CSV import with duplicate check
 - [x] SQLite database and sample file
-- [ ] Cleaning: email and phone format check, bad-row flag, E.164 phone format
+- [x] Cleaning: email and phone format check, bad-row flag, E.164 phone format
 - [ ] Events table and lead status changes
 - [ ] Fake drivers and demo mode
 - [ ] CI on GitHub
