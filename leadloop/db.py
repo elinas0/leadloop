@@ -48,9 +48,13 @@ def db_path_from_env() -> str:
     return os.environ.get("LEADLOOP_DB") or DEFAULT_DB_PATH
 
 
-def connect(path: str | Path) -> sqlite3.Connection:
-    """Open the SQLite database and return the connection."""
-    conn = sqlite3.connect(str(path))
+def connect(path: str | Path, check_same_thread: bool = True) -> sqlite3.Connection:
+    """Open the SQLite database and return the connection.
+
+    Set ``check_same_thread=False`` only when one connection is used by one
+    request at a time across worker threads, as the HTTP API does.
+    """
+    conn = sqlite3.connect(str(path), check_same_thread=check_same_thread)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     return conn

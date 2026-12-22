@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import io
 import re
 import sqlite3
 from dataclasses import dataclass
@@ -49,6 +50,35 @@ def _clean_header(value: str) -> str:
     return re.sub(r"[\s\-]+", "_", (value or "").strip().lower()).strip("_")
 
 
+def _read_handle(handle) -> list[dict[str, str]]:
+    """Read CSV rows from an open text file (or text stream)."""
+    reader = csv.DictReader(handle)
+    if reader.fieldnames is None:
+        raise ValueError("The CSV file is empty or has no header row.")
+
+    column_map: dict[str, str] = {}
+    for raw_name in reader.fieldnames:
+        name = _clean_header(raw_name)
+        name = HEADER_ALIASES.get(name, name)
+        if name in KNOWN_COLUMNS and name not in column_map.values():
+            column_map[raw_name] = name
+
+    if not column_map:
+        raise ValueError(
+            "The CSV header has none of these columns: "
+            + ", ".join(KNOWN_COLUMNS)
+            + "."
+        )
+
+    rows: list[dict[str, str]] = []
+    for raw in reader:
+        row = {column: "" for column in KNOWN_COLUMNS}
+        for raw_name, column in column_map.items():
+            row[column] = (raw.get(raw_name) or "").strip()
+        rows.append(row)
+    return rows
+
+
 def read_csv(path: str | Path) -> list[dict[str, str]]:
     """Read the CSV file and return one dict per row, with only the known columns.
 
@@ -57,31 +87,12 @@ def read_csv(path: str | Path) -> list[dict[str, str]]:
     """
     path = Path(path)
     with path.open(newline="", encoding="utf-8-sig") as handle:
-        reader = csv.DictReader(handle)
-        if reader.fieldnames is None:
-            raise ValueError("The CSV file is empty or has no header row.")
+        return _read_handle(handle)
 
-        column_map: dict[str, str] = {}
-        for raw_name in reader.fieldnames:
-            name = _clean_header(raw_name)
-            name = HEADER_ALIASES.get(name, name)
-            if name in KNOWN_COLUMNS and name not in column_map.values():
-                column_map[raw_name] = name
 
-        if not column_map:
-            raise ValueError(
-                "The CSV header has none of these columns: "
-                + ", ".join(KNOWN_COLUMNS)
-                + "."
-            )
-
-        rows: list[dict[str, str]] = []
-        for raw in reader:
-            row = {column: "" for column in KNOWN_COLUMNS}
-            for raw_name, column in column_map.items():
-                row[column] = (raw.get(raw_name) or "").strip()
-            rows.append(row)
-    return rows
+def read_csv_text(text: str) -> list[dict[str, str]]:
+    """Read CSV rows from text, for example the body of an uploaded file."""
+    return _read_handle(io.StringIO(text, newline=""))
 
 
 def import_leads(

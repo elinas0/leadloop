@@ -15,6 +15,7 @@ from .importer import import_leads, read_csv
 from .pipeline import run_calls, run_demo, send_messages
 
 
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="leadloop",
@@ -127,6 +128,19 @@ def build_parser() -> argparse.ArgumentParser:
         help="Path to the database file (default: LEADLOOP_DB or leadloop.db).",
     )
 
+    p_serve = sub.add_parser(
+        "serve",
+        help="Start the HTTP API and the /docs page (needs the api extra).",
+    )
+    p_serve.add_argument("--host", default="127.0.0.1", help="Address to listen on (default: 127.0.0.1).")
+    p_serve.add_argument("--port", type=int, default=8000, help="Port to listen on (default: 8000).")
+    p_serve.add_argument(
+        "--db",
+        type=Path,
+        default=None,
+        help="Path to the database file (default: LEADLOOP_DB or leadloop.db).",
+    )
+
     p_history = sub.add_parser("history", help="Show the history of one lead.")
     p_history.add_argument("lead_id", type=int, help="The lead number shown in the id column.")
     p_history.add_argument(
@@ -192,6 +206,24 @@ def cmd_clean(args: argparse.Namespace) -> int:
     print(f"  Phones fixed: {summary.phones_fixed}")
     print(f"  Phones removed: {summary.phones_removed}")
     print(f"  Rows updated: {summary.updated}")
+    return 0
+
+
+def cmd_serve(args: argparse.Namespace) -> int:
+    try:
+        import uvicorn
+
+        from .api import create_app
+    except ImportError:
+        print(
+            'Error: the API needs extra packages. Run: pip install -e ".[api]"',
+            file=sys.stderr,
+        )
+        return 1
+
+    app = create_app(args.db)
+    print(f"leadloop API on http://{args.host}:{args.port} — docs at /docs")
+    uvicorn.run(app, host=args.host, port=args.port)
     return 0
 
 
@@ -313,6 +345,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_call(args)
     if args.command == "demo":
         return cmd_demo(args)
+    if args.command == "serve":
+        return cmd_serve(args)
     if args.command == "history":
         return cmd_history(args)
 

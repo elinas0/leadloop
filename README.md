@@ -4,7 +4,7 @@
 
 `leadloop` is for small sales teams, agencies and automation builders who want a clear, self-hosted path from a lead list to a call result — with no lock-in to one vendor.
 
-> **Status:** in early development. Import, cleaning, the lead history and the full pipeline in **demo mode** (fake email, SMS and calls) work now. Real drivers, the API and the dashboard come next. See [Roadmap](#roadmap).
+> **Status:** in early development. Import, cleaning, the lead history, the full pipeline in **demo mode** (fake email, SMS and calls) and the HTTP API with its `/docs` page work now. Real drivers and the dashboard come next. See [Roadmap](#roadmap).
 
 ---
 
@@ -104,6 +104,13 @@ Calls started in leadloop.db (demo mode)
   Not interested: 2
 ```
 
+To try the HTTP API and its docs page too, install the extra packages and run the server:
+
+```bash
+pip install -e ".[api]"
+leadloop serve                 # then open http://127.0.0.1:8000/docs
+```
+
 Expected output for `leadloop history 1`:
 
 ```
@@ -191,6 +198,35 @@ new  --send-->  contacted  --call-->  called
 
 **Drivers:** every outside service sits behind a small interface in `leadloop/drivers/base.py`. The fake versions are in `leadloop/drivers/fake.py`. The pipeline code does not know or care which driver it uses, so a real driver can be added later without changing the pipeline.
 
+## HTTP API
+
+`leadloop serve [--host 127.0.0.1] [--port 8000] [--db PATH]` starts a small web server. Open **http://127.0.0.1:8000/docs** to see every route, try it from the page, and do the whole demo flow: upload a CSV, send, call, and read a lead's history. The server needs the extra packages: `pip install -e ".[api]"` (FastAPI, uvicorn and python-multipart). If they are missing, `leadloop serve` tells you the command to run.
+
+The API uses the same database and the same pipeline functions as the command line. Send and calls run in demo mode (fake drivers) until real drivers are added.
+
+| Method and path | What it does |
+|-----------------|--------------|
+| `GET /health` | Says the API is awake. Returns `{"status": "ok", "version": "0.1.0"}`. |
+| `GET /leads` | Lists leads, oldest first. Options: `status` (for example `new`, `contacted`, `called`), `limit` (1–1000, default 100), `offset` (default 0). |
+| `GET /leads/{id}` | One lead, with its full history in `events` (oldest first). Returns 404 when the lead does not exist. |
+| `POST /leads/import` | Upload a CSV file as a form field named `file`. Optional `?source=NAME`. Returns the counts: `rows_read`, `added`, `duplicates`, `skipped_no_contact`, `skipped_empty`. |
+| `POST /send` | Body: `{"channel": "email" or "sms", "template": "first_touch", "limit": N}` — all fields are optional. Sends to `new` leads and returns the counts and `lead_ids`. |
+| `POST /calls` | Body: `{"limit": N}` (optional; an empty body works). Calls `contacted` leads with a phone and returns the counts and `lead_ids`. |
+
+**Errors:** a wrong value (unknown status, unknown template, bad file) returns 400 with a short `detail` message. A wrong field type or a limit below 1 returns 422. A missing lead returns 404.
+
+**Try it with curl:**
+
+```bash
+curl http://127.0.0.1:8000/health
+curl -F "file=@examples/sample_leads.csv" http://127.0.0.1:8000/leads/import
+curl -X POST -H "Content-Type: application/json" -d '{"channel": "email"}' http://127.0.0.1:8000/send
+curl -X POST -H "Content-Type: application/json" -d '{}' http://127.0.0.1:8000/calls
+curl http://127.0.0.1:8000/leads/1
+```
+
+**Notes:** the server listens on 127.0.0.1 only, so other computers cannot reach it. There is no login yet. Each request opens and closes its own database connection.
+
 ## Lead history (events)
 
 Every action on a lead is saved as one row in the `events` table. The rows for one lead, oldest first, are its history. Each event stores: `id`, `lead_id`, `type`, `channel` (empty for now), `message`, `created_at` (UTC).
@@ -214,7 +250,7 @@ Event types:
 
 | Folder | What it holds |
 |--------|---------------|
-| `leadloop/` | Python package: lead model (`models.py`), database (`db.py`), import (`importer.py`), cleaning (`cleaning.py`), events/history (`events.py`), pipeline (`pipeline.py`), drivers (`drivers/`), command line (`cli.py`) |
+| `leadloop/` | Python package: lead model (`models.py`), database (`db.py`), import (`importer.py`), cleaning (`cleaning.py`), events/history (`events.py`), pipeline (`pipeline.py`), HTTP API (`api.py`), drivers (`drivers/`), command line (`cli.py`) |
 | `leadloop/drivers/` | The driver interfaces (`base.py`) and the fake drivers for demo mode (`fake.py`) |
 | `examples/` | Sample CSV with fake leads |
 | `tests/` | pytest tests for the model, database and import |
@@ -235,6 +271,8 @@ pip install -e ".[dev]"
 pytest
 ```
 
+The dev extra includes pytest, FastAPI, its test client (httpx) and python-multipart for the API tests.
+
 ## Roadmap
 
 - [x] Project skeleton, CLI and lead model
@@ -247,8 +285,8 @@ pytest
 - [ ] CI on GitHub
 - [ ] Real email (SMTP) and one SMS provider
 - [ ] One real AI voice provider
-- [ ] API routes (FastAPI)
-- [ ] Dashboard (React)
+- [x] API routes (FastAPI) with `/docs` page (`leadloop serve`)
+- [ ] Dashboard (React), using the API routes
 - [ ] Docker Compose, screenshots and demo video
 
 See `Leadloop-Project-Plan.md` for the full plan.
