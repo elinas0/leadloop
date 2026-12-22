@@ -47,6 +47,8 @@ pip install -e .
 leadloop --version
 leadloop import examples/sample_leads.csv
 leadloop clean
+leadloop send --channel email --template first_touch
+leadloop call --limit 10
 leadloop history 1
 ```
 
