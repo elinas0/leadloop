@@ -52,12 +52,50 @@ def test_openapi_lists_the_routes(client):
     paths = client.get("/openapi.json").json()["paths"]
     assert set(paths) >= {
         "/health",
+        "/summary",
         "/leads",
         "/leads/{lead_id}",
         "/leads/import",
         "/send",
         "/calls",
     }
+
+
+# --- summary ---------------------------------------------------------------
+
+def test_summary_is_zero_at_first(client):
+    response = client.get("/summary")
+    assert response.status_code == 200
+    assert response.json() == {
+        "total": 0,
+        "new": 0,
+        "bad_data": 0,
+        "contacted": 0,
+        "called": 0,
+        "interested": 0,
+        "not_interested": 0,
+        "do_not_call": 0,
+    }
+
+
+def test_summary_follows_the_demo_flow(client):
+    import_sample(client)
+    assert client.get("/summary").json()["new"] == 10
+    assert client.get("/summary").json()["total"] == 10
+
+    client.post("/send", json={"channel": "email"})
+    after_send = client.get("/summary").json()
+    assert after_send["new"] == 0
+    assert after_send["contacted"] == 10
+    assert after_send["called"] == 0
+
+    client.post("/calls", json={})
+    after_calls = client.get("/summary").json()
+    assert after_calls["contacted"] == 2
+    assert after_calls["called"] == 8
+    assert after_calls["interested"] == 6
+    assert after_calls["not_interested"] == 2
+    assert after_calls["total"] == 10
 
 
 # --- list leads ------------------------------------------------------------
@@ -374,6 +412,31 @@ def test_whole_demo_flow_over_http(client):
     ]
     # Events are oldest first.
     assert [event["id"] for event in history] == sorted(event["id"] for event in history)
+
+
+# --- serving the built dashboard -------------------------------------------
+
+def test_built_dashboard_is_served_at_root(tmp_path):
+    web_dir = tmp_path / "dist"
+    web_dir.mkdir()
+    (web_dir / "index.html").write_text("<h1>leadloop dashboard</h1>", encoding="utf-8")
+
+    app = create_app(tmp_path / "api.db", web_dir=web_dir)
+    with TestClient(app) as client:
+        page = client.get("/")
+        assert page.status_code == 200
+        assert "leadloop dashboard" in page.text
+        # The API routes still work next to the dashboard.
+        assert client.get("/health").status_code == 200
+        assert client.get("/leads").json() == []
+        assert client.get("/summary").json()["total"] == 0
+
+
+def test_missing_dashboard_folder_is_skipped(tmp_path):
+    app = create_app(tmp_path / "api.db", web_dir=tmp_path / "does_not_exist")
+    with TestClient(app) as client:
+        assert client.get("/").status_code == 404
+        assert client.get("/health").status_code == 200
 
 
 # --- the app with no database argument -------------------------------------

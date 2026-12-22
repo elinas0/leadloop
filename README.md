@@ -4,7 +4,7 @@
 
 `leadloop` is for small sales teams, agencies and automation builders who want a clear, self-hosted path from a lead list to a call result — with no lock-in to one vendor.
 
-> **Status:** in early development. Import, cleaning, the lead history, the full pipeline in **demo mode** (fake email, SMS and calls) and the HTTP API with its `/docs` page work now. Real drivers and the dashboard come next. See [Roadmap](#roadmap).
+> **Status:** in early development. Import, cleaning, the lead history, the full pipeline in **demo mode** (fake email, SMS and calls), the HTTP API with its `/docs` page and the React dashboard work now. Real drivers come next. See [Roadmap](#roadmap).
 
 ---
 
@@ -207,6 +207,7 @@ The API uses the same database and the same pipeline functions as the command li
 | Method and path | What it does |
 |-----------------|--------------|
 | `GET /health` | Says the API is awake. Returns `{"status": "ok", "version": "0.1.0"}`. |
+| `GET /summary` | Dashboard counts: `total`, `new`, `bad_data`, `contacted`, `called`, `interested`, `not_interested`, `do_not_call`. |
 | `GET /leads` | Lists leads, oldest first. Options: `status` (for example `new`, `contacted`, `called`), `limit` (1–1000, default 100), `offset` (default 0). |
 | `GET /leads/{id}` | One lead, with its full history in `events` (oldest first). Returns 404 when the lead does not exist. |
 | `POST /leads/import` | Upload a CSV file as a form field named `file`. Optional `?source=NAME`. Returns the counts: `rows_read`, `added`, `duplicates`, `skipped_no_contact`, `skipped_empty`. |
@@ -226,6 +227,51 @@ curl http://127.0.0.1:8000/leads/1
 ```
 
 **Notes:** the server listens on 127.0.0.1 only, so other computers cannot reach it. There is no login yet. Each request opens and closes its own database connection.
+
+## Dashboard (React)
+
+The dashboard lives in `web/`. It is one page that uses the API routes above:
+
+- **Summary cards**: total leads, new, contacted, called, interested.
+- **Import CSV** button: upload a list from the page.
+- **Leads table** with a status filter. Click a row to open the **lead panel** with the contact details and the full history.
+- **Send first email** and **Start calls** buttons. Each one asks you to confirm first, then shows the result.
+
+The page says **demo mode** at the top: messages and calls are simulated.
+
+**Run it in development (two terminals):**
+
+```bash
+# terminal 1: the API on http://127.0.0.1:8000
+pip install -e ".[api]"
+leadloop serve
+
+# terminal 2: the dashboard on http://localhost:5173
+cd web
+npm install
+npm run dev
+```
+
+In development, the page at http://localhost:5173 sends API requests to the server on port 8000 (the Vite proxy in `web/vite.config.js`). To use another API address, set `LEADLOOP_API` for the proxy, or `VITE_API_BASE` for the page.
+
+**Or run everything on one server:** build the page once, then start the API:
+
+```bash
+cd web && npm install && npm run build && cd ..
+leadloop serve                 # dashboard at http://127.0.0.1:8000/
+```
+
+When the built folder `web/dist` exists, the API serves the dashboard at `/` next to the API routes and `/docs`.
+
+**Dashboard tests:**
+
+```bash
+cd web
+npm install
+npm test
+```
+
+The tests use Vitest and Testing Library with a mocked API. They cover the summary cards, the status filter, the lead panel and history, the confirm step for send and calls, CSV import, and error messages.
 
 ## Lead history (events)
 
@@ -252,6 +298,7 @@ Event types:
 |--------|---------------|
 | `leadloop/` | Python package: lead model (`models.py`), database (`db.py`), import (`importer.py`), cleaning (`cleaning.py`), events/history (`events.py`), pipeline (`pipeline.py`), HTTP API (`api.py`), drivers (`drivers/`), command line (`cli.py`) |
 | `leadloop/drivers/` | The driver interfaces (`base.py`) and the fake drivers for demo mode (`fake.py`) |
+| `web/` | The React dashboard (Vite): page, API helpers and tests. Built files go to `web/dist` (not in git) |
 | `examples/` | Sample CSV with fake leads |
 | `tests/` | pytest tests for the model, database and import |
 | `web/` | React dashboard (planned) |
@@ -286,7 +333,8 @@ The dev extra includes pytest, FastAPI, its test client (httpx) and python-multi
 - [ ] Real email (SMTP) and one SMS provider
 - [ ] One real AI voice provider
 - [x] API routes (FastAPI) with `/docs` page (`leadloop serve`)
-- [ ] Dashboard (React), using the API routes
+- [x] Dashboard (React), using the API routes
+- [ ] Final README polish with screenshots and a demo video
 - [ ] Docker Compose, screenshots and demo video
 
 See `Leadloop-Project-Plan.md` for the full plan.

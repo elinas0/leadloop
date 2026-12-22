@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Iterator, Literal
 
 from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, UploadFile
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from . import __version__
@@ -88,6 +89,17 @@ class CallOut(BaseModel):
     lead_ids: list[int]
 
 
+class SummaryOut(BaseModel):
+    total: int
+    new: int
+    bad_data: int
+    contacted: int
+    called: int
+    interested: int
+    not_interested: int
+    do_not_call: int
+
+
 # --- helpers ---------------------------------------------------------------
 
 def _lead_out(row: sqlite3.Row) -> LeadOut:
@@ -111,8 +123,16 @@ def get_conn(request: Request) -> Iterator[sqlite3.Connection]:
 
 # --- the app ---------------------------------------------------------------
 
-def create_app(db_path: str | Path | None = None) -> FastAPI:
-    """Make the FastAPI app. ``db_path`` defaults to LEADLOOP_DB or leadloop.db."""
+def create_app(
+    db_path: str | Path | None = None,
+    web_dir: str | Path | None = None,
+) -> FastAPI:
+    """Make the FastAPI app.
+
+    ``db_path`` defaults to LEADLOOP_DB or leadloop.db.
+    ``web_dir`` is the built dashboard folder; it defaults to ``web/dist`` in
+    the repo, and is served at ``/`` when it exists (after ``npm run build``).
+    """
     app = FastAPI(
         title="leadloop",
         version=__version__,
@@ -127,6 +147,34 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
     def health() -> dict[str, str]:
         """Check that the API is awake."""
         return {"status": "ok", "version": __version__}
+
+    @app.get("/summary", response_model=SummaryOut)
+    def summary(conn: sqlite3.Connection = Depends(get_conn)) -> SummaryOut:
+        """Counts for the dashboard: leads by status, plus call outcomes."""
+        counts = {
+            row["status"]: row["n"]
+            for row in conn.execute(
+                "SELECT status, COUNT(*) AS n FROM leads GROUP BY status"
+            )
+        }
+        interested = conn.execute(
+            "SELECT COUNT(DISTINCT lead_id) FROM events "
+            "WHERE type = 'call_result' AND message LIKE 'Outcome: interested.%'"
+        ).fetchone()[0]
+        not_interested = conn.execute(
+            "SELECT COUNT(DISTINCT lead_id) FROM events "
+            "WHERE type = 'call_result' AND message LIKE 'Outcome: not_interested.%'"
+        ).fetchone()[0]
+        return SummaryOut(
+            total=sum(counts.values()),
+            new=counts.get("new", 0),
+            bad_data=counts.get("bad_data", 0),
+            contacted=counts.get("contacted", 0),
+            called=counts.get("called", 0),
+            interested=interested,
+            not_interested=not_interested,
+            do_not_call=counts.get("do_not_call", 0),
+        )
 
     @app.get("/leads", response_model=list[LeadOut])
     def list_leads(
@@ -239,6 +287,16 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
             not_interested=summary.not_interested,
             lead_ids=summary.lead_ids,
         )
+
+    # When the dashboard is built (web/dist), serve it at / so that one
+    # server runs everything. The API routes stay at their own paths.
+    dist = (
+        Path(web_dir)
+        if web_dir is not None
+        else Path(__file__).resolve().parent.parent / "web" / "dist"
+    )
+    if (dist / "index.html").is_file():
+        app.mount("/", StaticFiles(directory=str(dist), html=True), name="dashboard")
 
     return app
 
