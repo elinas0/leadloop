@@ -273,6 +273,23 @@ tbody tr.selected {
   background: var(--accent-soft);
 }
 
+/* When the lead panel is open, the table has less room: keep every
+   column (including the status badge) visible at normal screen sizes. */
+.content.with-panel table {
+  font-size: 13px;
+}
+
+.content.with-panel th,
+.content.with-panel td {
+  padding: 8px 6px;
+}
+
+.content.with-panel td:nth-child(4) {
+  max-width: 190px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .badge {
   display: inline-block;
   padding: 2px 8px;

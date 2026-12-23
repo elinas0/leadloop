@@ -354,6 +354,22 @@ The dashboard lives in `web/`. It is one page that uses the API routes above:
 
 The page says **demo mode** at the top: messages and calls are simulated.
 
+### Screenshots
+
+These are from the demo run with `examples/sample_leads.csv` in demo mode.
+
+**Dashboard and summary cards** — after the demo: 10 leads, 6 interested, 2 not interested, 2 contacted (email only, so no call).
+
+![Dashboard summary: cards for total leads, new, contacted, interested and not interested, and the leads table](docs/screenshots/dashboard-summary.png)
+
+**Lead history** — click a row to see the contact details and every event for that lead.
+
+![Lead panel for a not-interested lead with its full history: imported, email sent, call started, call answered, call result with the answers](docs/screenshots/lead-history.png)
+
+**Demo call result** — click **Start calls** and confirm; the page shows the counts and the lead history shows the call answers.
+
+![Demo call result: the page says Calls started: 8. Answered: 8. Interested: 6. Not interested: 2. and the panel shows the call result with the answers](docs/screenshots/demo-call-result.png)
+
 **Run it in development (two terminals):**
 
 ```bash
@@ -488,7 +504,8 @@ The dev extra includes pytest, FastAPI, its test client (httpx), python-multipar
 - [x] Dashboard (React), using the API routes
 - [ ] Final README polish with screenshots and a demo video
 - [x] Docker Compose: `docker compose up --build` starts the API, the dashboard and the database
-- [ ] Screenshots and demo video
+- [x] Screenshots in the README (`docs/screenshots/`)
+- [ ] Demo video
 
 See `Leadloop-Project-Plan.md` for the full plan, and [CHANGELOG.md](CHANGELOG.md) for what changed in each version (first tag: `v0.1.0`).
 
