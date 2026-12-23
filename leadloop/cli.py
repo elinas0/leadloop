@@ -13,7 +13,7 @@ from .config import load_dotenv
 from .db import connect, db_path_from_env, init_db
 from .events import get_events
 from .importer import import_leads, read_csv
-from .drivers import make_email_driver
+from .drivers import make_email_driver, make_voice_driver
 from .drivers.fake import FakeSMSDriver
 from .pipeline import run_calls, run_demo, send_messages
 
@@ -101,7 +101,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_call = sub.add_parser(
         "call",
-        help="Call contacted leads that have a phone number (demo mode: fake driver).",
+        help=(
+            "Call contacted leads that have a phone number. Demo mode by default; "
+            "set LEADLOOP_VOICE_DRIVER=twilio for real calls."
+        ),
     )
     p_call.add_argument(
         "--limit",
@@ -276,11 +279,14 @@ def _print_send_summary(db_path: Path, summary) -> None:
 
 
 def _print_call_summary(db_path: Path, summary) -> None:
-    print(f"Calls started in {db_path} (demo mode)")
+    mode = "demo mode" if summary.driver == "fake" else f"live, driver: {summary.driver}"
+    print(f"Calls started in {db_path} ({mode})")
     print(f"  Calls started: {summary.called}")
     print(f"  Answered: {summary.answered}")
     print(f"  Interested: {summary.interested}")
     print(f"  Not interested: {summary.not_interested}")
+    if summary.failed:
+        print(f"  Failed: {summary.failed}")
 
 
 def cmd_send(args: argparse.Namespace) -> int:
@@ -315,7 +321,7 @@ def cmd_call(args: argparse.Namespace) -> int:
     try:
         init_db(conn)
         try:
-            summary = run_calls(conn, limit=args.limit)
+            summary = run_calls(conn, limit=args.limit, driver=make_voice_driver())
         except ValueError as exc:
             print(f"Error: {exc}", file=sys.stderr)
             return 1

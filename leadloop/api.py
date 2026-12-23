@@ -9,11 +9,12 @@ driver yet, send and call run in demo mode (fake drivers, no cost).
 
 from __future__ import annotations
 
+import os
 import sqlite3
 from pathlib import Path
 from typing import Iterator, Literal
 
-from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, UploadFile
+from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, Response, UploadFile
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -21,8 +22,9 @@ from . import __version__
 from .db import connect, db_path_from_env, init_db
 from .events import get_events
 from .importer import import_leads, read_csv_text
-from .models import STATUSES
+from .models import STATUSES, Lead
 from .pipeline import run_calls, send_messages
+from .voice import script_from_env, verify_twilio_signature, voice_reply
 
 
 # --- response and request shapes -------------------------------------------
@@ -274,7 +276,12 @@ def create_app(
         payload: CallIn | None = None,
         conn: sqlite3.Connection = Depends(get_conn),
     ) -> CallOut:
-        """Call contacted leads with a phone (demo mode: fake driver)."""
+        """Call contacted leads with a phone (demo mode: fake driver).
+
+        Real calls use the command line: ``leadloop call`` with
+        LEADLOOP_VOICE_DRIVER=twilio. Twilio then posts the answers to
+        ``POST /voice/twilio``.
+        """
         limit = payload.limit if payload is not None else None
         try:
             summary = run_calls(conn, limit=limit)
@@ -287,6 +294,71 @@ def create_app(
             not_interested=summary.not_interested,
             lead_ids=summary.lead_ids,
         )
+
+    @app.post("/voice/twilio")
+    async def twilio_voice(
+        request: Request,
+        lead_id: int = Query(..., description="The lead number to call."),
+        step: int = Query(0, ge=0, description="0 starts the call; N is the answer to question N - 1."),
+        conn: sqlite3.Connection = Depends(get_conn),
+    ) -> Response:
+        """Twilio voice webhook: returns the next question, saves each answer.
+
+        Twilio calls this URL to get the TwiML script, then posts the speech
+        result of each question. When no auth token is set, the request is
+        not checked. When LEADLOOP_TWILIO_AUTH_TOKEN is set, the request must
+        have a valid X-Twilio-Signature made with that token.
+        """
+        form = await request.form()
+        params = {key: str(value) for key, value in form.items()}
+
+        auth_token = os.environ.get("LEADLOOP_TWILIO_AUTH_TOKEN", "")
+        if auth_token:
+            public_url = os.environ.get("LEADLOOP_PUBLIC_URL", "").rstrip("/")
+            if not public_url:
+                raise HTTPException(
+                    status_code=500,
+                    detail="Set LEADLOOP_PUBLIC_URL to check the Twilio signature.",
+                )
+            url = f"{public_url}{request.url.path}"
+            if request.url.query:
+                url = f"{url}?{request.url.query}"
+            signature = request.headers.get("X-Twilio-Signature", "")
+            if not verify_twilio_signature(auth_token, url, params, signature):
+                raise HTTPException(status_code=403, detail="Bad Twilio signature.")
+
+        row = conn.execute("SELECT * FROM leads WHERE id = ?", (lead_id,)).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail=f"No lead with id {lead_id}")
+
+        try:
+            script = script_from_env()
+        except ValueError as exc:
+            raise HTTPException(status_code=500, detail=str(exc))
+
+        lead = Lead(
+            id=row["id"],
+            name=row["name"],
+            email=row["email"] or "",
+            phone=row["phone"] or "",
+            company=row["company"],
+            role=row["role"],
+            source=row["source"],
+            status=row["status"],
+        )
+        base_url = f"{str(request.base_url).rstrip('/')}/voice/twilio"
+        try:
+            twiml = voice_reply(
+                conn,
+                script,
+                lead,
+                step=step,
+                speech=params.get("SpeechResult", ""),
+                base_url=base_url,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        return Response(content=twiml, media_type="application/xml")
 
     # When the dashboard is built (web/dist), serve it at / so that one
     # server runs everything. The API routes stay at their own paths.

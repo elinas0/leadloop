@@ -4,7 +4,7 @@
 
 `leadloop` is for small sales teams, agencies and automation builders who want a clear, self-hosted path from a lead list to a call result — with no lock-in to one vendor.
 
-> **Status:** in early development. Import, cleaning, the lead history, the full pipeline in **demo mode** (fake email, SMS and calls), the real email driver (SMTP), the HTTP API with its `/docs` page and the React dashboard work now. The real SMS and voice drivers come next. See [Roadmap](#roadmap).
+> **Status:** in early development. Import, cleaning, the lead history, the full pipeline in **demo mode** (fake email, SMS and calls), the real email driver (SMTP), the real voice driver (Twilio), the HTTP API with its `/docs` page and the React dashboard work now. The real SMS driver comes next. See [Roadmap](#roadmap).
 
 ---
 
@@ -13,7 +13,7 @@
 1. **Import** leads from a CSV file. *(works now)*
 2. **Clean** the list: check email and phone format, make all phones one standard format (E.164), and flag bad rows. *(works now)*
 3. **Contact**: send the first email or SMS from a template. *(works now; email has a real SMTP driver, SMS is demo mode only)*
-4. **Call**: run an AI voice agent with a short 2–3 question script and save the answers. *(works in demo mode)*
+4. **Call**: run a short 2–3 question script and save the answers. *(works now; Twilio driver for real calls, fake driver in demo mode)*
 5. **Track**: every action is saved as an event, so each lead has a full history. *(works now)*
 6. **Show**: one dashboard lists all leads, their status and their full history.
 
@@ -181,22 +181,23 @@ Header names are not case-sensitive. Extra columns are ignored. Missing columns 
 **Lead flow:**
 
 ```
-new  --send-->  contacted  --call-->  called
+new  --send-->  contacted  --call-->  interested / not_interested
+                                      (called when no clear answer)
 ```
 
 - `leadloop send [--channel email|sms] [--template first_touch] [--limit N]`
   Sends the first message to leads with status `new`. Leads with no email (for email) or no phone (for SMS) are skipped and counted. Each sent lead gets an `email_sent` or `sms_sent` event and moves to `contacted`.
 - `leadloop call [--limit N]`
-  Calls leads with status `contacted` that have a phone number. Each call writes `call_started`, `call_answered` and `call_result` events, and the lead moves to `called`. Leads with email only stay `contacted`.
+  Calls leads with status `contacted` that have a phone number. Each call writes `call_started`, `call_answered` and `call_result` events. The lead status comes from the answers: `interested` or `not_interested`, or `called` when there is no clear answer. Leads with email only stay `contacted`. A real driver (Twilio) only places the call: the lead becomes `called`, and the answers arrive later at the webhook and set the final status.
 - `leadloop demo [--limit N]`
   Runs the first email step and then the call step, in one command.
 - `--limit N` is the most leads to try in that run. Without it, the command works on all matching leads. A second run never contacts or calls the same lead again.
 
-**Fake voice answers:** the fake voice driver asks three fixed questions and gives sample answers. It marks every third lead (by id) as not interested and the others as interested, so a demo shows a mix of outcomes. The outcome is written in the `call_result` event. The lead status stays `called` for now; setting the final status from the answers comes in the real voice step.
+**Fake voice answers:** the fake voice driver asks three fixed questions and gives sample answers. It marks every third lead (by id) as not interested and the others as interested, so a demo shows a mix of outcomes. The outcome is written in the `call_result` event, and the lead status becomes `interested` or `not_interested`.
 
 **Templates:** `first_touch` is the only template for now. You can use `{name}`, `{company}` and `{role}` in the subject and body. When a field is empty, the message says `there` (for name) or `your team` (for company).
 
-**Drivers:** every outside service sits behind a small interface in `leadloop/drivers/base.py`. The fake versions are in `leadloop/drivers/fake.py`. The real email driver is in `leadloop/drivers/smtp_email.py`. The pipeline code does not know or care which driver it uses, so a real driver can be added later without changing the pipeline.
+**Drivers:** every outside service sits behind a small interface in `leadloop/drivers/base.py`. The fake versions are in `leadloop/drivers/fake.py`. The real email driver is in `leadloop/drivers/smtp_email.py` and the real voice driver is in `leadloop/drivers/twilio_voice.py`. The pipeline code does not know or care which driver it uses, so a real driver can be added later without changing the pipeline.
 
 ## Real email (SMTP)
 
@@ -245,6 +246,72 @@ leadloop send --channel email --limit 1    # one real email when .env sets smtp
 
 The output says which driver ran: `(demo mode)` or `(live, driver: smtp)`.
 
+## Real voice calls (Twilio)
+
+`leadloop call` uses the fake driver by default (demo mode). To place real phone calls, use [Twilio Programmable Voice](https://www.twilio.com/docs/voice). Set the voice driver to `twilio` and add your Twilio details and a public URL:
+
+```ini
+LEADLOOP_VOICE_DRIVER=twilio
+LEADLOOP_PUBLIC_URL=https://your-tunnel.example.com
+LEADLOOP_TWILIO_ACCOUNT_SID=ACxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+LEADLOOP_TWILIO_AUTH_TOKEN=your-auth-token
+LEADLOOP_TWILIO_FROM=+15550109999
+```
+
+| Setting | Meaning | Default |
+|---------|---------|---------|
+| `LEADLOOP_VOICE_DRIVER` | `fake` (demo mode) or `twilio` (real calls) | `fake` |
+| `LEADLOOP_TWILIO_ACCOUNT_SID` | Twilio Account SID (starts with `AC`) | — (required) |
+| `LEADLOOP_TWILIO_AUTH_TOKEN` | Twilio Auth Token | — (required) |
+| `LEADLOOP_TWILIO_FROM` | Your Twilio phone number, E.164 form | — (required) |
+| `LEADLOOP_PUBLIC_URL` | Public address of your leadloop server (for example an ngrok tunnel) | — (required) |
+| `LEADLOOP_CALL_SCRIPT` | Path to the question file | `examples/call_script.json` |
+
+**How a real call works:**
+
+1. `leadloop call` posts to the Twilio Calls API. Twilio rings the lead and the lead becomes `called`.
+2. Twilio asks your server for the script at `POST /voice/twilio?lead_id=1&step=0` (so `leadloop serve` must be running and reachable on `LEADLOOP_PUBLIC_URL`).
+3. Your server says the greeting and the first question, and collects the spoken answer.
+4. Twilio sends each answer back to `/voice/twilio`. Each answer is saved in the `call_answers` table.
+5. After the last question, the server writes `call_answered` and `call_result` events with every question and answer, and sets the lead status from the first answer.
+
+**The call script:** edit `examples/call_script.json`, or point `LEADLOOP_CALL_SCRIPT` at your own JSON file:
+
+```json
+{
+  "greeting": "Hello, this is Elisha from leadloop. I have three quick questions for {company}.",
+  "questions": [
+    "Are you still looking for help with new leads?",
+    "Is tomorrow afternoon a good time for a short call?",
+    "Is this phone number the best way to reach you?"
+  ],
+  "closing": "Thank you for your time. Goodbye.",
+  "interested_words": ["yes", "yeah", "yep", "sure"],
+  "not_interested_words": ["no", "not interested", "stop", "do not call"]
+}
+```
+
+`{name}`, `{company}` and `{role}` are filled from the lead. When a field is empty, the script says `there` or `your team`.
+
+**Status from the answers:** the first answer decides:
+
+- it has a word from `not_interested_words` -> status `not_interested`
+- it has a word from `interested_words` -> status `interested`
+- it is empty or has neither -> status stays `called`
+
+Whole words are matched, so `yesterday` does not count as `yes`. Not-interested words are checked first.
+
+**When a call fails:** if Twilio refuses the call (wrong number, no balance, bad key), a `call_result` event says `Call failed: Twilio error: …`, the lead stays `contacted`, and the run counts it under `Failed`. The auth token is never printed.
+
+**Who uses the real driver:** only `leadloop call`. `leadloop demo`, the HTTP API `/calls` and the dashboard always use the fake driver (demo mode).
+
+**Security:** the webhook is open by default so local tests work. When `LEADLOOP_TWILIO_AUTH_TOKEN` and `LEADLOOP_PUBLIC_URL` are set, every webhook request must carry a valid `X-Twilio-Signature` (same check as the Twilio SDK), and other requests get `403`.
+
+**Notes:**
+- Twilio needs a funded account and a phone number that can call the lead's country.
+- For a local server, use a tunnel (for example `ngrok http 8000`) and set `LEADLOOP_PUBLIC_URL` to the tunnel address (it starts with `https://`).
+- Calls are placed as fast as the loop runs; Twilio allows about one new call per second. Real calling hours and rate limits are not built yet. Only call people who agreed to hear from you.
+
 ## HTTP API
 
 `leadloop serve [--host 127.0.0.1] [--port 8000] [--db PATH]` starts a small web server. Open **http://127.0.0.1:8000/docs** to see every route, try it from the page, and do the whole demo flow: upload a CSV, send, call, and read a lead's history. The server needs the extra packages: `pip install -e ".[api]"` (FastAPI, uvicorn and python-multipart). If they are missing, `leadloop serve` tells you the command to run.
@@ -259,7 +326,8 @@ The API uses the same database and the same pipeline functions as the command li
 | `GET /leads/{id}` | One lead, with its full history in `events` (oldest first). Returns 404 when the lead does not exist. |
 | `POST /leads/import` | Upload a CSV file as a form field named `file`. Optional `?source=NAME`. Returns the counts: `rows_read`, `added`, `duplicates`, `skipped_no_contact`, `skipped_empty`. |
 | `POST /send` | Body: `{"channel": "email" or "sms", "template": "first_touch", "limit": N}` — all fields are optional. Sends to `new` leads and returns the counts and `lead_ids`. |
-| `POST /calls` | Body: `{"limit": N}` (optional; an empty body works). Calls `contacted` leads with a phone and returns the counts and `lead_ids`. |
+| `POST /calls` | Body: `{"limit": N}` (optional; an empty body works). Calls `contacted` leads with a phone (demo mode) and returns the counts and `lead_ids`. |
+| `POST /voice/twilio` | Twilio voice webhook. Query: `lead_id`, `step` (0 starts the call; `N` sends the answer to question `N - 1`). Form field: `SpeechResult`. Returns TwiML (XML). Needs `leadloop serve`, and `LEADLOOP_PUBLIC_URL` when the signature check is on. |
 
 **Errors:** a wrong value (unknown status, unknown template, bad file) returns 400 with a short `detail` message. A wrong field type or a limit below 1 returns 422. A missing lead returns 404.
 
@@ -330,8 +398,8 @@ Event types:
 |------|--------------------|-----|
 | `imported` | A lead is added from a CSV file. Message example: `Imported from example_list_a` | yes |
 | `cleaned` | `leadloop clean` changes an email, phone or status. Message example: `phone: +1 555 010 1001 -> +15550101001` | yes |
-| `email_sent`, `sms_sent` | First contact sent | later |
-| `call_started`, `call_answered`, `call_result` | Voice call steps | later |
+| `email_sent`, `sms_sent` | First contact sent | yes |
+| `call_started`, `call_answered`, `call_result` | Voice call steps | yes |
 | `note` | A person adds a free-text note | later |
 
 **What makes a `cleaned` event:** one event is written for each lead that `leadloop clean` changes. The message lists every change, for example `email removed (invalid email)` or `email removed; phone removed; status: new -> bad_data (invalid email; invalid phone)`. A clean run that changes nothing writes no events. An import that skips a duplicate or bad row writes no event.
@@ -343,11 +411,11 @@ Event types:
 
 | Folder | What it holds |
 |--------|---------------|
-| `leadloop/` | Python package: lead model (`models.py`), database (`db.py`), import (`importer.py`), cleaning (`cleaning.py`), events/history (`events.py`), pipeline (`pipeline.py`), HTTP API (`api.py`), drivers (`drivers/`), command line (`cli.py`) |
-| `leadloop/drivers/` | The driver interfaces (`base.py`), the fake drivers for demo mode (`fake.py`) and the real SMTP email driver (`smtp_email.py`) |
+| `leadloop/` | Python package: lead model (`models.py`), database (`db.py`), import (`importer.py`), cleaning (`cleaning.py`), events/history (`events.py`), pipeline (`pipeline.py`), call script and TwiML (`voice.py`), HTTP API (`api.py`), drivers (`drivers/`), command line (`cli.py`) |
+| `leadloop/drivers/` | The driver interfaces (`base.py`), the fake drivers for demo mode (`fake.py`), the real SMTP email driver (`smtp_email.py`) and the real Twilio voice driver (`twilio_voice.py`) |
 | `leadloop/config.py` | Reads a local `.env` file into the environment |
 | `web/` | The React dashboard (Vite): page, API helpers and tests. Built files go to `web/dist` (not in git) |
-| `examples/` | Sample CSV with fake leads |
+| `examples/` | Sample CSV with fake leads and the editable call script (`call_script.json`) |
 | `tests/` | pytest tests for the model, database and import |
 | `web/` | React dashboard (planned) |
 
@@ -380,7 +448,7 @@ The dev extra includes pytest, FastAPI, its test client (httpx) and python-multi
 - [ ] CI on GitHub
 - [x] Real email driver (SMTP) behind a setting (`.env`)
 - [ ] Real SMS driver (one provider)
-- [ ] Real voice driver and status from answers
+- [x] Real voice driver (Twilio) and status from answers
 - [ ] Rate limits and calling hours
 - [x] API routes (FastAPI) with `/docs` page (`leadloop serve`)
 - [x] Dashboard (React), using the API routes

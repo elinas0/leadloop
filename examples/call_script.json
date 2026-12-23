@@ -1,0 +1,11 @@
+{
+  "greeting": "Hello, this is Elisha from leadloop. I have three quick questions for {company}.",
+  "questions": [
+    "Are you still looking for help with new leads?",
+    "Is tomorrow afternoon a good time for a short call?",
+    "Is this phone number the best way to reach you?"
+  ],
+  "closing": "Thank you for your time. Goodbye.",
+  "interested_words": ["yes", "yeah", "yep", "sure", "please do"],
+  "not_interested_words": ["no", "not interested", "stop", "do not call", "remove me"]
+}

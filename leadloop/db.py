@@ -40,6 +40,17 @@ CREATE TABLE IF NOT EXISTS events (
 );
 
 CREATE INDEX IF NOT EXISTS idx_events_lead ON events(lead_id, id);
+
+-- Answers collected during one real phone call, until the call ends.
+CREATE TABLE IF NOT EXISTS call_answers (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    lead_id        INTEGER NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
+    question_index INTEGER NOT NULL,
+    answer         TEXT NOT NULL DEFAULT '',
+    created_at     TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_call_answers_lead ON call_answers(lead_id, id);
 """
 
 

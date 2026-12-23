@@ -251,7 +251,8 @@ def test_calls_reach_called_status_with_fake_results(conn):
     assert summary.lead_ids == [1, 2, 3, 4, 5, 7, 8, 9]
 
     for lead_id in (1, 2, 3, 4, 5, 7, 8, 9):
-        assert status_of(conn, lead_id) == "called"
+        expected = "not_interested" if lead_id % 3 == 0 else "interested"
+        assert status_of(conn, lead_id) == expected
         assert event_types(conn, lead_id) == [
             "imported",
             "email_sent",
@@ -321,7 +322,8 @@ def test_demo_takes_twenty_leads_from_new_to_called(conn, tmp_path):
     assert call_summary.interested + call_summary.not_interested == 20
 
     for lead_id in range(1, 21):
-        assert status_of(conn, lead_id) == "called"
+        expected = "not_interested" if lead_id % 3 == 0 else "interested"
+        assert status_of(conn, lead_id) == expected
         assert event_types(conn, lead_id) == [
             "imported",
             "email_sent",
@@ -337,7 +339,7 @@ def test_demo_with_limit(conn, tmp_path):
 
     assert send_summary.sent == 5
     assert call_summary.called == 5
-    assert status_of(conn, 5) == "called"
+    assert status_of(conn, 5) == "interested"
     assert status_of(conn, 6) == "new"
 
 
@@ -380,7 +382,7 @@ def test_cli_demo_command_takes_twenty_leads_to_called(tmp_path, capsys):
     conn = connect(db)
     statuses = {row[0] for row in conn.execute("SELECT DISTINCT status FROM leads")}
     conn.close()
-    assert statuses == {"called"}
+    assert statuses == {"interested", "not_interested"}
 
 
 def test_cli_send_unknown_template_returns_error(tmp_path, capsys):

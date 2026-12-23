@@ -18,12 +18,20 @@ class SendResult:
 
 @dataclass
 class CallResult:
-    """What happened during one voice call."""
+    """What happened during one voice call.
+
+    Demo drivers answer right away: ``answered`` and ``outcome`` are set.
+    A real driver such as Twilio only places the call: ``in_progress`` is
+    True, and the answers arrive later at the webhook. ``error`` is True
+    when the call could not be placed.
+    """
 
     answered: bool
     outcome: str = ""  # "interested", "not_interested" or "" when unknown
     answers: list[tuple[str, str]] = field(default_factory=list)  # (question, answer)
     detail: str = ""
+    in_progress: bool = False
+    error: bool = False
 
 
 class EmailDriver(ABC):

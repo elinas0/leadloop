@@ -92,7 +92,7 @@ def test_summary_follows_the_demo_flow(client):
     client.post("/calls", json={})
     after_calls = client.get("/summary").json()
     assert after_calls["contacted"] == 2
-    assert after_calls["called"] == 8
+    assert after_calls["called"] == 0
     assert after_calls["interested"] == 6
     assert after_calls["not_interested"] == 2
     assert after_calls["total"] == 10
@@ -349,7 +349,7 @@ def test_calls_move_contacted_leads_to_called(client):
     assert body["lead_ids"] == [1, 2, 3, 4, 5, 7, 8, 9]
 
     detail = client.get("/leads/1").json()
-    assert detail["status"] == "called"
+    assert detail["status"] == "interested"
     assert [event["type"] for event in detail["events"]] == [
         "imported",
         "email_sent",
@@ -399,8 +399,10 @@ def test_whole_demo_flow_over_http(client):
     assert client.post("/send", json={"channel": "email"}).json()["sent"] == 10
     assert client.post("/calls", json={}).json()["called"] == 8
 
-    called = client.get("/leads", params={"status": "called"}).json()
-    assert [lead["id"] for lead in called] == [1, 2, 3, 4, 5, 7, 8, 9]
+    interested = client.get("/leads", params={"status": "interested"}).json()
+    assert [lead["id"] for lead in interested] == [1, 2, 4, 5, 7, 8]
+    not_interested = client.get("/leads", params={"status": "not_interested"}).json()
+    assert [lead["id"] for lead in not_interested] == [3, 9]
 
     history = client.get("/leads/2").json()["events"]
     assert [event["type"] for event in history] == [

@@ -13,6 +13,7 @@ from .drivers.base import EmailDriver, SMSDriver, VoiceDriver
 from .drivers.fake import FakeEmailDriver, FakeSMSDriver, FakeVoiceDriver
 from .events import add_event
 from .models import Lead, utc_now_iso
+from .voice import OUTCOME_STATUSES, format_call_result
 
 # Email and SMS templates. Use {name}, {company} and {role} as placeholders.
 TEMPLATES = {
@@ -95,10 +96,12 @@ class SendSummary:
 class CallSummary:
     """What happened during one call run."""
 
+    driver: str = "fake"
     called: int = 0
     answered: int = 0
     interested: int = 0
     not_interested: int = 0
+    failed: int = 0
     lead_ids: list[int] = field(default_factory=list)
 
 
@@ -179,27 +182,32 @@ def run_calls(
     """Call leads with status ``contacted`` that have a phone number.
 
     For each lead:
-    - write a ``call_started`` event, start the call, then write
-      ``call_answered`` (when the lead answers) and ``call_result`` events;
-    - set the lead status to ``called``.
+    - write a ``call_started`` event and start the call;
+    - demo drivers answer right away: write ``call_answered`` (when the lead
+      answers) and ``call_result`` events;
+    - set the lead status from the answers: ``interested``,
+      ``not_interested``, or ``called`` when there is no clear answer;
+    - a real driver such as Twilio only places the call: the lead becomes
+      ``called``, and the webhook saves the answers and sets the final
+      status when the call ends;
+    - when a call cannot be placed, write a ``call_result`` event with the
+      error and leave the lead ``contacted``.
 
-    The final status from the answers (interested or not interested) comes
-    in a later step. ``limit`` is the most calls to start in this run.
-    With no driver, the fake voice driver is used (demo mode).
-
-    This function commits.
+    ``limit`` is the most leads to try in this run. With no driver, the fake
+    voice driver is used (demo mode). This function commits.
     """
     _check_limit(limit)
     if driver is None:
         driver = FakeVoiceDriver()
 
-    summary = CallSummary()
+    mode = "demo mode" if driver.name == "fake" else driver.name
+    summary = CallSummary(driver=driver.name)
     rows = conn.execute(
         "SELECT * FROM leads WHERE status = 'contacted' AND phone IS NOT NULL ORDER BY id"
     ).fetchall()
 
     for row in rows:
-        if limit is not None and summary.called >= limit:
+        if limit is not None and (summary.called + summary.failed) >= limit:
             break
 
         lead = _lead_from_row(row)
@@ -207,25 +215,46 @@ def run_calls(
             conn,
             lead.id,
             "call_started",
-            f"Ringing {lead.phone} (demo mode)",
+            f"Ringing {lead.phone} ({mode})",
             channel="voice",
         )
         result = driver.start_call(lead)
 
+        if result.error:
+            add_event(
+                conn,
+                lead.id,
+                "call_result",
+                f"Call failed: {result.detail}",
+                channel="voice",
+            )
+            summary.failed += 1
+            continue
+
+        if result.in_progress:
+            conn.execute(
+                "UPDATE leads SET status = 'called', updated_at = ? WHERE id = ?",
+                (utc_now_iso(), lead.id),
+            )
+            summary.called += 1
+            summary.lead_ids.append(int(lead.id))
+            continue
+
         if result.answered:
             add_event(conn, lead.id, "call_answered", "Call answered", channel="voice")
 
-        answers_text = "; ".join(
-            f"{question} -> {answer}" for question, answer in result.answers
+        add_event(
+            conn,
+            lead.id,
+            "call_result",
+            format_call_result(result.outcome, result.answers),
+            channel="voice",
         )
-        message = f"Outcome: {result.outcome or 'unknown'}."
-        if answers_text:
-            message += f" Answers: {answers_text}"
-        add_event(conn, lead.id, "call_result", message, channel="voice")
 
+        status = result.outcome if result.outcome in OUTCOME_STATUSES else "called"
         conn.execute(
-            "UPDATE leads SET status = 'called', updated_at = ? WHERE id = ?",
-            (utc_now_iso(), lead.id),
+            "UPDATE leads SET status = ?, updated_at = ? WHERE id = ?",
+            (status, utc_now_iso(), lead.id),
         )
 
         summary.called += 1
