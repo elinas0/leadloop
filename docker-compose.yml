@@ -1,0 +1,63 @@
+name: leadloop
+
+# One command start:  docker compose up --build
+#
+# - api:        the leadloop API (FastAPI on port 8000, inside the network only)
+# - dashboard:  nginx on port 8080; serves the built React page and sends the
+#               API paths to api:8000
+# - database:   the SQLite file /data/leadloop.db in the named volume
+#               "leadloop-data". The file stays when the containers stop.
+#               Run "docker compose down -v" to delete it.
+#
+# Demo mode is the default. Settings in a local .env file (see .env.example)
+# are passed to the api service.
+
+services:
+  api:
+    build:
+      context: .
+      target: api
+    environment:
+      LEADLOOP_DB: /data/leadloop.db
+      LEADLOOP_EMAIL_DRIVER: ${LEADLOOP_EMAIL_DRIVER:-fake}
+      LEADLOOP_VOICE_DRIVER: ${LEADLOOP_VOICE_DRIVER:-fake}
+      LEADLOOP_SMTP_HOST: ${LEADLOOP_SMTP_HOST:-}
+      LEADLOOP_SMTP_PORT: ${LEADLOOP_SMTP_PORT:-}
+      LEADLOOP_SMTP_SECURITY: ${LEADLOOP_SMTP_SECURITY:-}
+      LEADLOOP_SMTP_USER: ${LEADLOOP_SMTP_USER:-}
+      LEADLOOP_SMTP_PASSWORD: ${LEADLOOP_SMTP_PASSWORD:-}
+      LEADLOOP_SMTP_FROM: ${LEADLOOP_SMTP_FROM:-}
+      LEADLOOP_TWILIO_ACCOUNT_SID: ${LEADLOOP_TWILIO_ACCOUNT_SID:-}
+      LEADLOOP_TWILIO_AUTH_TOKEN: ${LEADLOOP_TWILIO_AUTH_TOKEN:-}
+      LEADLOOP_TWILIO_FROM: ${LEADLOOP_TWILIO_FROM:-}
+      LEADLOOP_PUBLIC_URL: ${LEADLOOP_PUBLIC_URL:-}
+      LEADLOOP_CALL_SCRIPT: ${LEADLOOP_CALL_SCRIPT:-}
+    volumes:
+      - leadloop-data:/data
+    expose:
+      - "8000"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+    restart: unless-stopped
+
+  dashboard:
+    build:
+      context: .
+      target: dashboard
+    ports:
+      - "8080:8080"
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  leadloop-data:

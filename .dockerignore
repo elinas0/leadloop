@@ -1,0 +1,19 @@
+# Keep the build context small and never send secrets into the image build.
+.git
+.gitignore
+.github
+.env
+.venv
+venv
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+*.db
+*.sqlite
+*.sqlite3
+tests/
+web/node_modules/
+web/dist/
+Dockerfile
+docker-compose.yml

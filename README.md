@@ -378,6 +378,37 @@ leadloop serve                 # dashboard at http://127.0.0.1:8000/
 
 When the built folder `web/dist` exists, the API serves the dashboard at `/` next to the API routes and `/docs`.
 
+## Docker Compose (one command)
+
+Needs Docker with the Compose plugin. From the repo folder:
+
+```bash
+docker compose up --build
+```
+
+Then open **http://localhost:8080/** for the dashboard. The API docs page is at http://localhost:8080/docs.
+
+The stack has three parts:
+
+| Part | What it does |
+|------|--------------|
+| `api` | The leadloop API (FastAPI and uvicorn on port 8000, inside the Compose network only). It also serves the built dashboard at `/`. |
+| `dashboard` | nginx on port 8080. It serves the built React page and sends the API paths (`/health`, `/summary`, `/leads`, `/send`, `/calls`, `/voice/`, `/docs`) to `api:8000`. |
+| database | A SQLite file at `/data/leadloop.db` in the named volume `leadloop-data`. The data stays when the containers stop. |
+
+**Demo mode is the default** in Docker too. To use real email or real calls, put your settings in a local `.env` file (copy `.env.example`); Compose reads that file and passes the driver settings to the `api` service. For real voice calls, set `LEADLOOP_PUBLIC_URL` to a public address that reaches port 8080.
+
+**Commands:**
+
+```bash
+docker compose up -d --build     # start in the background
+docker compose logs -f api       # watch the API logs
+docker compose down              # stop; the database file stays in the volume
+docker compose down -v           # stop and delete the database volume too
+```
+
+The workflow on GitHub runs this same stack on every push, sends the demo flow through port 8080, and checks the counts (`.github/workflows/tests.yml`, job `docker`).
+
 **Dashboard tests:**
 
 ```bash
@@ -416,6 +447,7 @@ Event types:
 | `leadloop/config.py` | Reads a local `.env` file into the environment |
 | `web/` | The React dashboard (Vite): page, API helpers and tests. Built files go to `web/dist` (not in git) |
 | `examples/` | Sample CSV with fake leads and the editable call script (`call_script.json`) |
+| `Dockerfile`, `docker-compose.yml`, `docker/nginx.conf` | The Docker Compose stack: API, dashboard (nginx) and the database volume |
 | `tests/` | pytest tests for the model, database and import |
 | `web/` | React dashboard (planned) |
 
@@ -434,9 +466,9 @@ pip install -e ".[dev]"
 pytest
 ```
 
-The dev extra includes pytest, FastAPI, its test client (httpx) and python-multipart for the API tests.
+The dev extra includes pytest, FastAPI, its test client (httpx), python-multipart for the API tests and PyYAML for the Docker file tests.
 
-**On GitHub:** the workflow in `.github/workflows/tests.yml` runs these Python tests (on Python 3.10 and 3.12) and the dashboard tests (plus the dashboard build) on every push.
+**On GitHub:** the workflow in `.github/workflows/tests.yml` runs these Python tests (on Python 3.10 and 3.12), the dashboard tests (plus the dashboard build) and a Docker Compose smoke test on every push.
 
 ## Roadmap
 
@@ -455,7 +487,8 @@ The dev extra includes pytest, FastAPI, its test client (httpx) and python-multi
 - [x] API routes (FastAPI) with `/docs` page (`leadloop serve`)
 - [x] Dashboard (React), using the API routes
 - [ ] Final README polish with screenshots and a demo video
-- [ ] Docker Compose, screenshots and demo video
+- [x] Docker Compose: `docker compose up --build` starts the API, the dashboard and the database
+- [ ] Screenshots and demo video
 
 See `Leadloop-Project-Plan.md` for the full plan, and [CHANGELOG.md](CHANGELOG.md) for what changed in each version (first tag: `v0.1.0`).
 

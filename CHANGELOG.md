@@ -2,6 +2,14 @@
 
 All notable changes to leadloop are in this file.
 
+## [Unreleased]
+
+### Added
+
+- Docker Compose stack (`docker compose up --build`): the API, the dashboard
+  behind nginx on port 8080, and the SQLite database in a named volume.
+- Docker Compose smoke test in GitHub Actions.
+
 ## [v0.1.0] — 2026-12-23
 
 First working version. The full lead-to-call pipeline runs in demo mode with

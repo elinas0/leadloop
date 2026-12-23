@@ -40,3 +40,39 @@ jobs:
         run: npm test
       - name: Build the dashboard
         run: npm run build
+
+  docker:
+    name: Docker Compose smoke test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start the stack (API, dashboard, database)
+        run: docker compose up -d --build
+      - name: Wait for the dashboard and its API proxy
+        run: |
+          for i in $(seq 1 45); do
+            if curl -fsS http://127.0.0.1:8080/health >/dev/null 2>&1; then
+              echo "ready after $i tries"
+              exit 0
+            fi
+            sleep 2
+          done
+          docker compose logs
+          exit 1
+      - name: Run the demo flow through the dashboard proxy
+        run: |
+          set -euo pipefail
+          curl -fsS http://127.0.0.1:8080/ | grep -q "<div id=\"root\">"
+          curl -fsS http://127.0.0.1:8080/docs | grep -qi "swagger"
+          curl -fsS -F "file=@examples/sample_leads.csv" http://127.0.0.1:8080/leads/import | grep -q '"added":10'
+          curl -fsS -X POST -H "Content-Type: application/json" -d '{"channel":"email"}' http://127.0.0.1:8080/send | grep -q '"sent":10'
+          curl -fsS -X POST -H "Content-Type: application/json" -d '{}' http://127.0.0.1:8080/calls | grep -q '"called":8'
+          SUMMARY=$(curl -fsS http://127.0.0.1:8080/summary)
+          echo "$SUMMARY"
+          echo "$SUMMARY" | grep -q '"interested":6'
+          echo "$SUMMARY" | grep -q '"not_interested":2'
+      - name: Stop the stack
+        if: always()
+        run: |
+          docker compose logs --tail 50
+          docker compose down -v
