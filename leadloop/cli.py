@@ -13,8 +13,8 @@ from .config import load_dotenv
 from .db import connect, db_path_from_env, init_db
 from .events import get_events
 from .importer import import_leads, read_csv
-from .drivers import make_email_driver, make_voice_driver
-from .drivers.fake import FakeSMSDriver
+from .drivers import make_email_driver, make_sms_driver, make_voice_driver
+from .limits import limits_from_env
 from .pipeline import run_calls, run_demo, send_messages
 
 
@@ -72,7 +72,7 @@ def build_parser() -> argparse.ArgumentParser:
         "send",
         help=(
             "Send the first email or SMS to new leads. Demo mode by default; "
-            "set LEADLOOP_EMAIL_DRIVER=smtp for real email."
+            "set LEADLOOP_EMAIL_DRIVER=smtp or LEADLOOP_SMS_DRIVER=twilio for real sending."
         ),
     )
     p_send.add_argument(
@@ -276,6 +276,8 @@ def _print_send_summary(db_path: Path, summary) -> None:
     print(f"  Sent: {summary.sent}")
     print(f"  Skipped (no {noun}): {summary.skipped_no_address}")
     print(f"  Failed: {summary.failed}")
+    if summary.stopped_by_limit:
+        print("  Stopped by the hourly limit (LEADLOOP_MAX_MESSAGES_PER_HOUR)")
 
 
 def _print_call_summary(db_path: Path, summary) -> None:
@@ -287,6 +289,11 @@ def _print_call_summary(db_path: Path, summary) -> None:
     print(f"  Not interested: {summary.not_interested}")
     if summary.failed:
         print(f"  Failed: {summary.failed}")
+    if summary.blocked_by_hours:
+        print(
+            "  Calls skipped: outside calling hours "
+            "(LEADLOOP_CALL_START_HOUR to LEADLOOP_CALL_END_HOUR, local time)"
+        )
 
 
 def cmd_send(args: argparse.Namespace) -> int:
@@ -298,13 +305,14 @@ def cmd_send(args: argparse.Namespace) -> int:
             if args.channel == "email":
                 driver = make_email_driver()
             else:
-                driver = FakeSMSDriver()
+                driver = make_sms_driver()
             summary = send_messages(
                 conn,
                 channel=args.channel,
                 template=args.template,
                 limit=args.limit,
                 driver=driver,
+                limits=limits_from_env(),
             )
         except ValueError as exc:
             print(f"Error: {exc}", file=sys.stderr)
@@ -321,7 +329,12 @@ def cmd_call(args: argparse.Namespace) -> int:
     try:
         init_db(conn)
         try:
-            summary = run_calls(conn, limit=args.limit, driver=make_voice_driver())
+            summary = run_calls(
+                conn,
+                limit=args.limit,
+                driver=make_voice_driver(),
+                limits=limits_from_env(),
+            )
         except ValueError as exc:
             print(f"Error: {exc}", file=sys.stderr)
             return 1

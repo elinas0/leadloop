@@ -1,7 +1,7 @@
 {
   "name": "leadloop-web",
   "private": true,
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "The leadloop dashboard: a small React page on top of the leadloop HTTP API.",
   "type": "module",
   "scripts": {

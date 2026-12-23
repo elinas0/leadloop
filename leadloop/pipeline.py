@@ -8,10 +8,17 @@ from __future__ import annotations
 
 import sqlite3
 from dataclasses import dataclass, field
+from datetime import datetime
 
 from .drivers.base import EmailDriver, SMSDriver, VoiceDriver
 from .drivers.fake import FakeEmailDriver, FakeSMSDriver, FakeVoiceDriver
 from .events import add_event
+from .limits import (
+    Limits,
+    limits_from_env,
+    messages_sent_in_last_hour,
+    within_calling_hours,
+)
 from .models import Lead, utc_now_iso
 from .voice import OUTCOME_STATUSES, format_call_result
 
@@ -89,6 +96,7 @@ class SendSummary:
     sent: int = 0
     skipped_no_address: int = 0
     failed: int = 0
+    stopped_by_limit: bool = False
     lead_ids: list[int] = field(default_factory=list)
 
 
@@ -102,6 +110,7 @@ class CallSummary:
     interested: int = 0
     not_interested: int = 0
     failed: int = 0
+    blocked_by_hours: bool = False
     lead_ids: list[int] = field(default_factory=list)
 
 
@@ -111,6 +120,8 @@ def send_messages(
     template: str = "first_touch",
     limit: int | None = None,
     driver: EmailDriver | SMSDriver | None = None,
+    limits: Limits | None = None,
+    now: datetime | None = None,
 ) -> SendSummary:
     """Send the first email or SMS to leads with status ``new``.
 
@@ -119,6 +130,8 @@ def send_messages(
       ``contacted``.
     - ``limit`` is the most leads to try in this run.
     - With no driver, the fake driver is used (demo mode).
+    - With a real driver, the hourly message limit is checked
+      (``LEADLOOP_MAX_MESSAGES_PER_HOUR``). Demo mode is never limited.
 
     This function commits.
     """
@@ -136,6 +149,13 @@ def send_messages(
     summary = SendSummary(channel=channel, template=template, driver=driver.name)
     event_type = "email_sent" if channel == "email" else "sms_sent"
 
+    remaining: int | None = None
+    if driver.name != "fake":
+        active_limits = limits or limits_from_env()
+        if active_limits.max_messages_per_hour > 0:
+            already = messages_sent_in_last_hour(conn, channel, now=now)
+            remaining = max(0, active_limits.max_messages_per_hour - already)
+
     rows = conn.execute(
         "SELECT * FROM leads WHERE status = 'new' ORDER BY id"
     ).fetchall()
@@ -149,6 +169,10 @@ def send_messages(
         if not address:
             summary.skipped_no_address += 1
             continue
+
+        if remaining is not None and (summary.sent + summary.failed) >= remaining:
+            summary.stopped_by_limit = True
+            break
 
         subject, body = render_template(template, lead)
         if channel == "email":
@@ -178,6 +202,8 @@ def run_calls(
     conn: sqlite3.Connection,
     limit: int | None = None,
     driver: VoiceDriver | None = None,
+    limits: Limits | None = None,
+    now: datetime | None = None,
 ) -> CallSummary:
     """Call leads with status ``contacted`` that have a phone number.
 
@@ -194,7 +220,9 @@ def run_calls(
       error and leave the lead ``contacted``.
 
     ``limit`` is the most leads to try in this run. With no driver, the fake
-    voice driver is used (demo mode). This function commits.
+    voice driver is used (demo mode). A real driver only runs inside the
+    calling hours (``LEADLOOP_CALL_START_HOUR`` to ``LEADLOOP_CALL_END_HOUR``,
+    local time); demo mode always runs. This function commits.
     """
     _check_limit(limit)
     if driver is None:
@@ -202,6 +230,13 @@ def run_calls(
 
     mode = "demo mode" if driver.name == "fake" else driver.name
     summary = CallSummary(driver=driver.name)
+
+    if driver.name != "fake":
+        active_limits = limits or limits_from_env()
+        if not within_calling_hours(now, active_limits):
+            summary.blocked_by_hours = True
+            return summary
+
     rows = conn.execute(
         "SELECT * FROM leads WHERE status = 'contacted' AND phone IS NOT NULL ORDER BY id"
     ).fetchall()

@@ -4,7 +4,7 @@
 
 `leadloop` is for small sales teams, agencies and automation builders who want a clear, self-hosted path from a lead list to a call result — with no lock-in to one vendor.
 
-> **Status:** in early development. Import, cleaning, the lead history, the full pipeline in **demo mode** (fake email, SMS and calls), the real email driver (SMTP), the real voice driver (Twilio), the HTTP API with its `/docs` page and the React dashboard work now. The real SMS driver comes next. See [Roadmap](#roadmap).
+> **Status:** version 1.0.0. Import, cleaning, the lead history, the full pipeline in **demo mode** (fake email, SMS and calls), the real email driver (SMTP), the real SMS driver (Twilio), the real voice driver (Twilio), the hourly message limit and calling hours, the HTTP API with its `/docs` page and the React dashboard work now. There is no demo video; see [Screenshots](#screenshots) for the demo run. See [Roadmap](#roadmap).
 
 ---
 
@@ -12,7 +12,7 @@
 
 1. **Import** leads from a CSV file. *(works now)*
 2. **Clean** the list: check email and phone format, make all phones one standard format (E.164), and flag bad rows. *(works now)*
-3. **Contact**: send the first email or SMS from a template. *(works now; email has a real SMTP driver, SMS is demo mode only)*
+3. **Contact**: send the first email or SMS from a template. *(works now; real email over SMTP, real SMS over Twilio, or demo mode)*
 4. **Call**: run a short 2–3 question script and save the answers. *(works now; Twilio driver for real calls, fake driver in demo mode)*
 5. **Track**: every action is saved as an event, so each lead has a full history. *(works now)*
 6. **Show**: one dashboard lists all leads, their status and their full history.
@@ -197,7 +197,7 @@ new  --send-->  contacted  --call-->  interested / not_interested
 
 **Templates:** `first_touch` is the only template for now. You can use `{name}`, `{company}` and `{role}` in the subject and body. When a field is empty, the message says `there` (for name) or `your team` (for company).
 
-**Drivers:** every outside service sits behind a small interface in `leadloop/drivers/base.py`. The fake versions are in `leadloop/drivers/fake.py`. The real email driver is in `leadloop/drivers/smtp_email.py` and the real voice driver is in `leadloop/drivers/twilio_voice.py`. The pipeline code does not know or care which driver it uses, so a real driver can be added later without changing the pipeline.
+**Drivers:** every outside service sits behind a small interface in `leadloop/drivers/base.py`. The fake versions are in `leadloop/drivers/fake.py`. The real drivers are in `leadloop/drivers/smtp_email.py` (email), `leadloop/drivers/twilio_sms.py` (SMS) and `leadloop/drivers/twilio_voice.py` (voice). The pipeline code does not know or care which driver it uses, so a real driver can be added later without changing the pipeline.
 
 ## Real email (SMTP)
 
@@ -229,12 +229,12 @@ A key that is already set in your environment wins over the `.env` file. The set
 
 **When sending fails:** if the server cannot be reached or refuses the email, the lead stays `new` and the run counts it under `Failed`. The error text starts with `SMTP error:`. The password is never printed.
 
-**Who uses the real driver:** only `leadloop send`. `leadloop demo`, the HTTP API and the dashboard always use the fake driver (demo mode). `leadloop send --channel sms` still uses the fake SMS driver.
+**Who uses the real driver:** only `leadloop send`. `leadloop demo`, the HTTP API and the dashboard always use the fake driver (demo mode). `leadloop send --channel sms` uses `LEADLOOP_SMS_DRIVER` (see below).
 
 **Notes:**
 - Use an app password when your mail provider needs one (Gmail and many others do when 2-step login is on).
 - Send a few emails first (`--limit 1`) to your own address, check that it arrives, then raise the number.
-- Real sending has no rate limit yet. Do not send to people who did not agree to hear from you.
+- Real sending stops at the hourly limit (30 messages per hour by default; see [Safety limits](#safety-limits-real-drivers-only)). Do not send to people who did not agree to hear from you.
 
 Example:
 
@@ -245,6 +245,46 @@ leadloop send --channel email --limit 1    # one real email when .env sets smtp
 ```
 
 The output says which driver ran: `(demo mode)` or `(live, driver: smtp)`.
+
+## Real SMS (Twilio)
+
+`leadloop send --channel sms` uses the fake driver by default (demo mode). To send real text messages, use [Twilio Programmable Messaging](https://www.twilio.com/docs/messaging). It uses the same Twilio account as the real voice calls. Set the SMS driver to `twilio` and add your Twilio details:
+
+```ini
+LEADLOOP_SMS_DRIVER=twilio
+LEADLOOP_TWILIO_ACCOUNT_SID=ACxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+LEADLOOP_TWILIO_AUTH_TOKEN=your-auth-token
+LEADLOOP_TWILIO_FROM=+15550109999
+```
+
+| Setting | Meaning | Default |
+|---------|---------|---------|
+| `LEADLOOP_SMS_DRIVER` | `fake` (demo mode) or `twilio` (real SMS) | `fake` |
+| `LEADLOOP_TWILIO_ACCOUNT_SID` | Twilio Account SID (starts with `AC`) | — (required) |
+| `LEADLOOP_TWILIO_AUTH_TOKEN` | Twilio Auth Token | — (required) |
+| `LEADLOOP_TWILIO_FROM` | Your Twilio number in E.164 form | — (required) |
+| `LEADLOOP_TWILIO_SMS_FROM` | A different Twilio number for SMS only | `LEADLOOP_TWILIO_FROM` |
+
+**What the driver does:** for each new lead with a phone number it sends one plain-text SMS: the text of the `first_touch` template. The lead gets an `sms_sent` event and moves to `contacted`.
+
+**When sending fails:** if Twilio refuses the message (wrong number, no balance, bad key), the lead stays `new` and the run counts it under `Failed`. The error text starts with `Twilio error:`. The auth token is never printed.
+
+**Who uses the real driver:** only `leadloop send --channel sms`. `leadloop demo`, the HTTP API and the dashboard always use the fake driver (demo mode).
+
+**Notes:**
+- Twilio needs a funded account and an SMS-capable number that can text the lead's country.
+- The template text is longer than one SMS part; Twilio splits it into 2–3 parts and bills each part. Edit the template in `leadloop/pipeline.py` or shorten it for SMS.
+- Real sending stops at the hourly limit (see below). Only text people who agreed to hear from you; include a way to stop in real campaigns.
+
+Example:
+
+```bash
+leadloop import examples/sample_leads.csv
+leadloop clean --country US
+leadloop send --channel sms --limit 1    # one real SMS when .env sets twilio
+```
+
+The output says which driver ran: `(demo mode)` or `(live, driver: twilio)`.
 
 ## Real voice calls (Twilio)
 
@@ -310,17 +350,38 @@ Whole words are matched, so `yesterday` does not count as `yes`. Not-interested 
 **Notes:**
 - Twilio needs a funded account and a phone number that can call the lead's country.
 - For a local server, use a tunnel (for example `ngrok http 8000`) and set `LEADLOOP_PUBLIC_URL` to the tunnel address (it starts with `https://`).
-- Calls are placed as fast as the loop runs; Twilio allows about one new call per second. Real calling hours and rate limits are not built yet. Only call people who agreed to hear from you.
+- Calls are placed as fast as the loop runs; Twilio allows about one new call per second.
+- Real calls only start inside the calling hours (9:00 to 17:59 local time by default; see [Safety limits](#safety-limits-real-drivers-only)). Leads with status `do_not_call` are never called. Only call people who agreed to hear from you.
+
+## Safety limits (real drivers only)
+
+Two simple limits protect your sender name when real drivers run:
+
+| Setting | Meaning | Default |
+|---------|---------|---------|
+| `LEADLOOP_MAX_MESSAGES_PER_HOUR` | Most emails or SMS messages in the last 60 minutes, per channel. `0` means no limit. | `30` |
+| `LEADLOOP_CALL_START_HOUR` | First local hour when real calls may start | `9` (9:00 am) |
+| `LEADLOOP_CALL_END_HOUR` | Local hour when real calls must stop (the end hour is not allowed) | `18` (6:00 pm) |
+
+The local time is the clock on the computer where `leadloop` runs.
+
+**Hourly limit (`leadloop send`):** before each real send, leadloop counts the `email_sent` or `sms_sent` events on that channel in the last hour, from its own database. When the limit is reached, the run stops and says `Stopped by the hourly limit`. Leads not sent yet stay `new`, so the next run picks them up. Each channel has its own count. Example: with a limit of 30, a run of 50 new leads sends 30 now and 20 on the next run.
+
+**Calling hours (`leadloop call`):** before the call loop starts, leadloop checks the local time. Outside the calling hours it makes no call and says `Calls skipped: outside calling hours`. The leads stay `contacted`. Run the command again inside the hours.
+
+The database keeps the time of every send and call, so the limits are based on facts, not on memory. Bad setting values (for example `LEADLOOP_MAX_MESSAGES_PER_HOUR=lots`) stop the command with an error.
+
+**Demo mode is never limited.** `leadloop demo`, `--channel` runs with the fake driver, the HTTP API and the dashboard work at any hour and with any number of leads.
 
 ## HTTP API
 
 `leadloop serve [--host 127.0.0.1] [--port 8000] [--db PATH]` starts a small web server. Open **http://127.0.0.1:8000/docs** to see every route, try it from the page, and do the whole demo flow: upload a CSV, send, call, and read a lead's history. The server needs the extra packages: `pip install -e ".[api]"` (FastAPI, uvicorn and python-multipart). If they are missing, `leadloop serve` tells you the command to run.
 
-The API uses the same database and the same pipeline functions as the command line. Send and calls run in demo mode (fake drivers) until real drivers are added.
+The API uses the same database and the same pipeline functions as the command line. Send and calls through the API always run in demo mode (fake drivers). Real email, real SMS and real calls use the command line with a driver set in `.env`.
 
 | Method and path | What it does |
 |-----------------|--------------|
-| `GET /health` | Says the API is awake. Returns `{"status": "ok", "version": "0.1.0"}`. |
+| `GET /health` | Says the API is awake. Returns `{"status": "ok", "version": "1.0.0"}`. |
 | `GET /summary` | Dashboard counts: `total`, `new`, `bad_data`, `contacted`, `called`, `interested`, `not_interested`, `do_not_call`. |
 | `GET /leads` | Lists leads, oldest first. Options: `status` (for example `new`, `contacted`, `called`), `limit` (1–1000, default 100), `offset` (default 0). |
 | `GET /leads/{id}` | One lead, with its full history in `events` (oldest first). Returns 404 when the lead does not exist. |
@@ -369,6 +430,8 @@ These are from the demo run with `examples/sample_leads.csv` in demo mode.
 **Demo call result** — click **Start calls** and confirm; the page shows the counts and the lead history shows the call answers.
 
 ![Demo call result: the page says Calls started: 8. Answered: 8. Interested: 6. Not interested: 2. and the panel shows the call result with the answers](docs/screenshots/demo-call-result.png)
+
+There is no demo video. These three screenshots show the same demo run: import the sample file, send the first email, start the calls, then read a lead's history.
 
 **Run it in development (two terminals):**
 
@@ -458,14 +521,13 @@ Event types:
 
 | Folder | What it holds |
 |--------|---------------|
-| `leadloop/` | Python package: lead model (`models.py`), database (`db.py`), import (`importer.py`), cleaning (`cleaning.py`), events/history (`events.py`), pipeline (`pipeline.py`), call script and TwiML (`voice.py`), HTTP API (`api.py`), drivers (`drivers/`), command line (`cli.py`) |
-| `leadloop/drivers/` | The driver interfaces (`base.py`), the fake drivers for demo mode (`fake.py`), the real SMTP email driver (`smtp_email.py`) and the real Twilio voice driver (`twilio_voice.py`) |
+| `leadloop/` | Python package: lead model (`models.py`), database (`db.py`), import (`importer.py`), cleaning (`cleaning.py`), events/history (`events.py`), pipeline (`pipeline.py`), rate limit and calling hours (`limits.py`), call script and TwiML (`voice.py`), HTTP API (`api.py`), drivers (`drivers/`), command line (`cli.py`) |
+| `leadloop/drivers/` | The driver interfaces (`base.py`), the fake drivers for demo mode (`fake.py`), the real SMTP email driver (`smtp_email.py`), the real Twilio SMS driver (`twilio_sms.py`) and the real Twilio voice driver (`twilio_voice.py`) |
 | `leadloop/config.py` | Reads a local `.env` file into the environment |
 | `web/` | The React dashboard (Vite): page, API helpers and tests. Built files go to `web/dist` (not in git) |
 | `examples/` | Sample CSV with fake leads and the editable call script (`call_script.json`) |
 | `Dockerfile`, `docker-compose.yml`, `docker/nginx.conf` | The Docker Compose stack: API, dashboard (nginx) and the database volume |
-| `tests/` | pytest tests for the model, database and import |
-| `web/` | React dashboard (planned) |
+| `tests/` | pytest tests for the model, import, cleaning, events, pipeline, limits, API, SMTP email, Twilio SMS, Twilio voice and the Docker files |
 
 **Database:** SQLite, one file (`leadloop.db` by default). The `leads` table has: `id`, `name`, `email`, `phone`, `company`, `role`, `source`, `status`, `clean_note`, `created_at`, `updated_at`. Email and phone are unique where present. `clean_note` holds a short reason when a value was cleared or the row was marked `bad_data`.
 
@@ -473,7 +535,7 @@ Event types:
 
 **Lead statuses:** `new`, `bad_data`, `contacted`, `called`, `interested`, `not_interested`, `do_not_call`.
 
-**Drivers (planned):** every outside service sits behind a small file with the same functions. Demo mode uses fake files. You switch to a real service with one setting. To add a provider, copy a driver file and fill in the same functions.
+**Drivers:** every outside service sits behind a small file with the same functions. Demo mode uses fake files. You switch to a real service with one setting. To add a provider, copy a driver file and fill in the same functions.
 
 ## Tests
 
@@ -484,7 +546,7 @@ pytest
 
 The dev extra includes pytest, FastAPI, its test client (httpx), python-multipart for the API tests and PyYAML for the Docker file tests.
 
-**On GitHub:** the workflow in `.github/workflows/tests.yml` runs these Python tests (on Python 3.10 and 3.12), the dashboard tests (plus the dashboard build) and a Docker Compose smoke test on every push.
+**On GitHub:** the workflow in `.github/workflows/tests.yml` runs these Python tests (on Python 3.10 and 3.12), the dashboard tests (plus the dashboard build) and a Docker Compose smoke test on every push. The tests cover the real SMTP, Twilio SMS and Twilio voice drivers with fake servers and fake HTTP replies, so no real account is needed.
 
 ## Roadmap
 
@@ -497,24 +559,26 @@ The dev extra includes pytest, FastAPI, its test client (httpx), python-multipar
 - [x] Lead status changes on contact and calls
 - [x] CI on GitHub (GitHub Actions runs the tests on every push)
 - [x] Real email driver (SMTP) behind a setting (`.env`)
-- [ ] Real SMS driver (one provider)
+- [x] Real SMS driver (Twilio) behind a setting (`.env`)
 - [x] Real voice driver (Twilio) and status from answers
-- [ ] Rate limits and calling hours
+- [x] Rate limits and calling hours
 - [x] API routes (FastAPI) with `/docs` page (`leadloop serve`)
 - [x] Dashboard (React), using the API routes
-- [ ] Final README polish with screenshots and a demo video
+- [x] Final README polish with screenshots
 - [x] Docker Compose: `docker compose up --build` starts the API, the dashboard and the database
 - [x] Screenshots in the README (`docs/screenshots/`)
-- [ ] Demo video
+- No demo video: the screenshots show the demo run.
 
-See `Leadloop-Project-Plan.md` for the full plan, and [CHANGELOG.md](CHANGELOG.md) for what changed in each version (first tag: `v0.1.0`).
+See `Leadloop-Project-Plan.md` for the full plan, and [CHANGELOG.md](CHANGELOG.md) for what changed in each version (latest tag: `v1.0.0`).
 
 ## Safety and limits
 
-- Never call people without consent in live mode. Use the do-not-call list.
-- Calls only start inside the allowed local hours.
-- Message rates are limited to protect your sender name.
-- No secrets, real phone numbers or personal data in the repo. Examples use fake data.
+- **Demo mode is the default.** Nothing leaves your computer until you set a real driver in `.env`.
+- **Never call or message people without consent in live mode.** Leads with status `do_not_call` are never picked for sending or calling. There is no button for that status yet: set it in the database with `UPDATE leads SET status = 'do_not_call' WHERE id = ...`.
+- **Real calls only start inside the calling hours:** 9:00 to 17:59 local time by default (`LEADLOOP_CALL_START_HOUR`, `LEADLOOP_CALL_END_HOUR`).
+- **Real messages are limited to 30 per hour, per channel, by default** (`LEADLOOP_MAX_MESSAGES_PER_HOUR`). This protects your sender name.
+- **No secrets, real phone numbers or personal data in the repo.** Examples use fake data.
+- **What is not tested live:** the real SMTP, Twilio SMS and Twilio voice paths are tested with fake servers and fake HTTP replies. A real send needs your own account keys and an internet connection.
 
 ## Licence
 

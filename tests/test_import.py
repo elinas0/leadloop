@@ -43,7 +43,7 @@ def count_leads(conn) -> int:
 # --- model -----------------------------------------------------------------
 
 def test_version_is_set():
-    assert __version__ == "0.1.0"
+    assert __version__ == "1.0.0"
 
 
 def test_lead_normalizes_email_and_trims_text():
