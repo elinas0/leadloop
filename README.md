@@ -436,6 +436,8 @@ pytest
 
 The dev extra includes pytest, FastAPI, its test client (httpx) and python-multipart for the API tests.
 
+**On GitHub:** the workflow in `.github/workflows/tests.yml` runs these Python tests (on Python 3.10 and 3.12) and the dashboard tests (plus the dashboard build) on every push.
+
 ## Roadmap
 
 - [x] Project skeleton, CLI and lead model
@@ -445,7 +447,7 @@ The dev extra includes pytest, FastAPI, its test client (httpx) and python-multi
 - [x] Events table and lead history (`leadloop history`)
 - [x] Fake drivers and demo mode (`send`, `call`, `demo`)
 - [x] Lead status changes on contact and calls
-- [ ] CI on GitHub
+- [x] CI on GitHub (GitHub Actions runs the tests on every push)
 - [x] Real email driver (SMTP) behind a setting (`.env`)
 - [ ] Real SMS driver (one provider)
 - [x] Real voice driver (Twilio) and status from answers
