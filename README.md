@@ -457,7 +457,7 @@ The dev extra includes pytest, FastAPI, its test client (httpx) and python-multi
 - [ ] Final README polish with screenshots and a demo video
 - [ ] Docker Compose, screenshots and demo video
 
-See `Leadloop-Project-Plan.md` for the full plan.
+See `Leadloop-Project-Plan.md` for the full plan, and [CHANGELOG.md](CHANGELOG.md) for what changed in each version (first tag: `v0.1.0`).
 
 ## Safety and limits
 
