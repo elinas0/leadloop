@@ -18,9 +18,9 @@ const SUMMARY = {
   new: 1,
   bad_data: 0,
   contacted: 1,
-  called: 1,
+  called: 0,
   interested: 1,
-  not_interested: 0,
+  not_interested: 1,
   do_not_call: 0,
 };
 
@@ -110,8 +110,12 @@ describe("leadloop dashboard", () => {
     expect(await within(screen.getByTestId("summary-total")).findByText("3")).toBeInTheDocument();
     expect(within(screen.getByTestId("summary-new")).getByText("1")).toBeInTheDocument();
     expect(within(screen.getByTestId("summary-contacted")).getByText("1")).toBeInTheDocument();
-    expect(within(screen.getByTestId("summary-called")).getByText("1")).toBeInTheDocument();
     expect(within(screen.getByTestId("summary-interested")).getByText("1")).toBeInTheDocument();
+    expect(within(screen.getByTestId("summary-not-interested")).getByText("1")).toBeInTheDocument();
+    // Leads move to interested or not_interested after calls, so there is no Called card.
+    expect(screen.queryByTestId("summary-called")).not.toBeInTheDocument();
+    expect(within(screen.getByTestId("summary-interested")).getByText("Interested")).toBeInTheDocument();
+    expect(within(screen.getByTestId("summary-not-interested")).getByText("Not interested")).toBeInTheDocument();
 
     expect(screen.getByTestId("lead-row-1")).toHaveTextContent("Ada Okafor");
     expect(screen.getByTestId("lead-row-2")).toHaveTextContent("Ben Carter");
@@ -120,7 +124,7 @@ describe("leadloop dashboard", () => {
   });
 
   it("shows an empty state when there are no leads", async () => {
-    api.fetchSummary.mockResolvedValue({ ...SUMMARY, total: 0, new: 0, contacted: 0, called: 0, interested: 0 });
+    api.fetchSummary.mockResolvedValue({ ...SUMMARY, total: 0, new: 0, contacted: 0, called: 0, interested: 0, not_interested: 0 });
     api.fetchLeads.mockResolvedValue([]);
     render(<App />);
 

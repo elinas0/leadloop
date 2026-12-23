@@ -347,7 +347,7 @@ curl http://127.0.0.1:8000/leads/1
 
 The dashboard lives in `web/`. It is one page that uses the API routes above:
 
-- **Summary cards**: total leads, new, contacted, called, interested.
+- **Summary cards**: total leads, new, contacted, interested, not interested. Leads move to interested or not interested after a call, so the cards show the call outcomes.
 - **Import CSV** button: upload a list from the page.
 - **Leads table** with a status filter. Click a row to open the **lead panel** with the contact details and the full history.
 - **Send first email** and **Start calls** buttons. Each one asks you to confirm first, then shows the result.

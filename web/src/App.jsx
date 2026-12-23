@@ -250,11 +250,15 @@ export default function App() {
           value={summary?.contacted}
           testId="summary-contacted"
         />
-        <SummaryCard label="Called" value={summary?.called} testId="summary-called" />
         <SummaryCard
           label="Interested"
           value={summary?.interested}
           testId="summary-interested"
+        />
+        <SummaryCard
+          label="Not interested"
+          value={summary?.not_interested}
+          testId="summary-not-interested"
         />
       </section>
 
