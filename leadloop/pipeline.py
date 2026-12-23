@@ -84,6 +84,7 @@ class SendSummary:
 
     channel: str
     template: str
+    driver: str = "fake"
     sent: int = 0
     skipped_no_address: int = 0
     failed: int = 0
@@ -129,7 +130,7 @@ def send_messages(
     if driver is None:
         driver = FakeEmailDriver() if channel == "email" else FakeSMSDriver()
 
-    summary = SendSummary(channel=channel, template=template)
+    summary = SendSummary(channel=channel, template=template, driver=driver.name)
     event_type = "email_sent" if channel == "email" else "sms_sent"
 
     rows = conn.execute(

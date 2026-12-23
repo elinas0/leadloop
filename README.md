@@ -4,7 +4,7 @@
 
 `leadloop` is for small sales teams, agencies and automation builders who want a clear, self-hosted path from a lead list to a call result — with no lock-in to one vendor.
 
-> **Status:** in early development. Import, cleaning, the lead history, the full pipeline in **demo mode** (fake email, SMS and calls), the HTTP API with its `/docs` page and the React dashboard work now. Real drivers come next. See [Roadmap](#roadmap).
+> **Status:** in early development. Import, cleaning, the lead history, the full pipeline in **demo mode** (fake email, SMS and calls), the real email driver (SMTP), the HTTP API with its `/docs` page and the React dashboard work now. The real SMS and voice drivers come next. See [Roadmap](#roadmap).
 
 ---
 
@@ -12,7 +12,7 @@
 
 1. **Import** leads from a CSV file. *(works now)*
 2. **Clean** the list: check email and phone format, make all phones one standard format (E.164), and flag bad rows. *(works now)*
-3. **Contact**: send the first email or SMS from a template. *(works in demo mode)*
+3. **Contact**: send the first email or SMS from a template. *(works now; email has a real SMTP driver, SMS is demo mode only)*
 4. **Call**: run an AI voice agent with a short 2–3 question script and save the answers. *(works in demo mode)*
 5. **Track**: every action is saved as an event, so each lead has a full history. *(works now)*
 6. **Show**: one dashboard lists all leads, their status and their full history.
@@ -196,7 +196,54 @@ new  --send-->  contacted  --call-->  called
 
 **Templates:** `first_touch` is the only template for now. You can use `{name}`, `{company}` and `{role}` in the subject and body. When a field is empty, the message says `there` (for name) or `your team` (for company).
 
-**Drivers:** every outside service sits behind a small interface in `leadloop/drivers/base.py`. The fake versions are in `leadloop/drivers/fake.py`. The pipeline code does not know or care which driver it uses, so a real driver can be added later without changing the pipeline.
+**Drivers:** every outside service sits behind a small interface in `leadloop/drivers/base.py`. The fake versions are in `leadloop/drivers/fake.py`. The real email driver is in `leadloop/drivers/smtp_email.py`. The pipeline code does not know or care which driver it uses, so a real driver can be added later without changing the pipeline.
+
+## Real email (SMTP)
+
+`leadloop send --channel email` uses the fake driver by default (demo mode). To send real email through your own mail server, set the driver to `smtp` and add your server details. Keep the settings in a local `.env` file (it is not in git). Copy `.env.example` to `.env` and fill in the values:
+
+```ini
+LEADLOOP_EMAIL_DRIVER=smtp
+LEADLOOP_SMTP_HOST=smtp.example.com
+LEADLOOP_SMTP_PORT=587
+LEADLOOP_SMTP_SECURITY=starttls
+LEADLOOP_SMTP_USER=you@example.com
+LEADLOOP_SMTP_PASSWORD=your-app-password
+LEADLOOP_SMTP_FROM=you@example.com
+```
+
+| Setting | Meaning | Default |
+|---------|---------|---------|
+| `LEADLOOP_EMAIL_DRIVER` | `fake` (demo mode) or `smtp` (real email) | `fake` |
+| `LEADLOOP_SMTP_HOST` | Mail server name, for example `smtp.gmail.com` | — (required) |
+| `LEADLOOP_SMTP_PORT` | Server port | `587`, or `465` when security is `ssl` |
+| `LEADLOOP_SMTP_SECURITY` | `starttls` (port 587), `ssl` (port 465) or `none` | `starttls` |
+| `LEADLOOP_SMTP_USER` | Login name | empty (no login) |
+| `LEADLOOP_SMTP_PASSWORD` | Login password or app password | empty |
+| `LEADLOOP_SMTP_FROM` | Sender address in the `From` header | `LEADLOOP_SMTP_USER` |
+
+A key that is already set in your environment wins over the `.env` file. The settings are read each time you run `leadloop send`.
+
+**What the driver does:** for each new lead it makes one plain-text email from the `first_touch` template and sends it through your SMTP server. It uses STARTTLS or SSL with a checked certificate when you ask for it, then logs in if a user name is set.
+
+**When sending fails:** if the server cannot be reached or refuses the email, the lead stays `new` and the run counts it under `Failed`. The error text starts with `SMTP error:`. The password is never printed.
+
+**Who uses the real driver:** only `leadloop send`. `leadloop demo`, the HTTP API and the dashboard always use the fake driver (demo mode). `leadloop send --channel sms` still uses the fake SMS driver.
+
+**Notes:**
+- Use an app password when your mail provider needs one (Gmail and many others do when 2-step login is on).
+- Send a few emails first (`--limit 1`) to your own address, check that it arrives, then raise the number.
+- Real sending has no rate limit yet. Do not send to people who did not agree to hear from you.
+
+Example:
+
+```bash
+leadloop import examples/sample_leads.csv
+leadloop clean
+leadloop send --channel email --limit 1    # one real email when .env sets smtp
+```
+
+The output says which driver ran: `(demo mode)` or `(live, driver: smtp)`.
 
 ## HTTP API
 
@@ -297,7 +344,8 @@ Event types:
 | Folder | What it holds |
 |--------|---------------|
 | `leadloop/` | Python package: lead model (`models.py`), database (`db.py`), import (`importer.py`), cleaning (`cleaning.py`), events/history (`events.py`), pipeline (`pipeline.py`), HTTP API (`api.py`), drivers (`drivers/`), command line (`cli.py`) |
-| `leadloop/drivers/` | The driver interfaces (`base.py`) and the fake drivers for demo mode (`fake.py`) |
+| `leadloop/drivers/` | The driver interfaces (`base.py`), the fake drivers for demo mode (`fake.py`) and the real SMTP email driver (`smtp_email.py`) |
+| `leadloop/config.py` | Reads a local `.env` file into the environment |
 | `web/` | The React dashboard (Vite): page, API helpers and tests. Built files go to `web/dist` (not in git) |
 | `examples/` | Sample CSV with fake leads |
 | `tests/` | pytest tests for the model, database and import |
@@ -330,8 +378,10 @@ The dev extra includes pytest, FastAPI, its test client (httpx) and python-multi
 - [x] Fake drivers and demo mode (`send`, `call`, `demo`)
 - [x] Lead status changes on contact and calls
 - [ ] CI on GitHub
-- [ ] Real email (SMTP) and one SMS provider
-- [ ] One real AI voice provider
+- [x] Real email driver (SMTP) behind a setting (`.env`)
+- [ ] Real SMS driver (one provider)
+- [ ] Real voice driver and status from answers
+- [ ] Rate limits and calling hours
 - [x] API routes (FastAPI) with `/docs` page (`leadloop serve`)
 - [x] Dashboard (React), using the API routes
 - [ ] Final README polish with screenshots and a demo video

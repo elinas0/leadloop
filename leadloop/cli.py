@@ -9,11 +9,13 @@ from pathlib import Path
 
 from . import __version__
 from .cleaning import clean_leads
+from .config import load_dotenv
 from .db import connect, db_path_from_env, init_db
 from .events import get_events
 from .importer import import_leads, read_csv
+from .drivers import make_email_driver
+from .drivers.fake import FakeSMSDriver
 from .pipeline import run_calls, run_demo, send_messages
-
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -68,7 +70,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_send = sub.add_parser(
         "send",
-        help="Send the first email or SMS to new leads (demo mode: fake driver).",
+        help=(
+            "Send the first email or SMS to new leads. Demo mode by default; "
+            "set LEADLOOP_EMAIL_DRIVER=smtp for real email."
+        ),
     )
     p_send.add_argument(
         "--channel",
@@ -263,7 +268,8 @@ def cmd_history(args: argparse.Namespace) -> int:
 
 def _print_send_summary(db_path: Path, summary) -> None:
     noun = "email address" if summary.channel == "email" else "phone number"
-    print(f"Sent with template '{summary.template}' over {summary.channel} in {db_path} (demo mode)")
+    mode = "demo mode" if summary.driver == "fake" else f"live, driver: {summary.driver}"
+    print(f"Sent with template '{summary.template}' over {summary.channel} in {db_path} ({mode})")
     print(f"  Sent: {summary.sent}")
     print(f"  Skipped (no {noun}): {summary.skipped_no_address}")
     print(f"  Failed: {summary.failed}")
@@ -283,11 +289,16 @@ def cmd_send(args: argparse.Namespace) -> int:
     try:
         init_db(conn)
         try:
+            if args.channel == "email":
+                driver = make_email_driver()
+            else:
+                driver = FakeSMSDriver()
             summary = send_messages(
                 conn,
                 channel=args.channel,
                 template=args.template,
                 limit=args.limit,
+                driver=driver,
             )
         except ValueError as exc:
             print(f"Error: {exc}", file=sys.stderr)
@@ -332,6 +343,7 @@ def cmd_demo(args: argparse.Namespace) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    load_dotenv()
     parser = build_parser()
     args = parser.parse_args(argv)
 
