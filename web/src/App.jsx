@@ -161,6 +161,33 @@ export default function App() {
     }
   };
 
+  const onImportOpenleads = async (event) => {
+    const file = event.target.files && event.target.files[0];
+    if (!file) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const result = await api.importOpenleadsCsv(file);
+      let text =
+        `Imported openleads file ${file.name}: added ${result.added}, ` +
+        `duplicates skipped ${result.duplicates}, ` +
+        `skipped (no phone) ${result.skipped_no_phone}.`;
+      if (result.phones_not_converted > 0) {
+        text +=
+          ` Phones not converted to E.164: ${result.phones_not_converted}.`;
+      }
+      setNotice(text);
+      await refresh();
+      if (selectedId != null) await loadLead(selectedId);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+      event.target.value = "";
+    }
+  };
+
   return (
     <div className="app">
       <header className="top">
@@ -181,6 +208,16 @@ export default function App() {
               accept=".csv,text/csv"
               data-testid="import-input"
               onChange={onImport}
+              disabled={busy}
+            />
+          </label>
+          <label className={`button ${busy ? "disabled" : ""}`}>
+            Import openleads CSV
+            <input
+              type="file"
+              accept=".csv,text/csv"
+              data-testid="import-openleads-input"
+              onChange={onImportOpenleads}
               disabled={busy}
             />
           </label>

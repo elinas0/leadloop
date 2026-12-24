@@ -50,6 +50,12 @@ export function importCsv(file) {
   return request("/leads/import", { method: "POST", body: form });
 }
 
+export function importOpenleadsCsv(file) {
+  const form = new FormData();
+  form.append("file", file);
+  return request("/leads/import-openleads", { method: "POST", body: form });
+}
+
 export function sendFirstEmail() {
   return postJson("/send", { channel: "email", template: "first_touch" });
 }

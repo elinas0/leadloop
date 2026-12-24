@@ -20,7 +20,13 @@ All notable changes to leadloop are in this file.
     `leadloop import`.
 - `leadloop/connectors/openleads.py`, the sample file
   `examples/openleads_leads.csv` and tests in `tests/test_openleads.py`.
-- README section: openleads connector.
+- `POST /leads/import-openleads` API route: upload an openleads `leads.csv`
+  file as the form field `file`. Optional `?source=NAME` and `?country=CC`
+  (default `LEADLOOP_DEFAULT_COUNTRY`). Returns `rows_read`, `added`,
+  `duplicates`, `skipped_no_phone`, `skipped_empty`, `phones_not_converted`.
+- Dashboard button **Import openleads CSV**: uploads an openleads file from
+  the page and shows the counts in the notice.
+- README section: openleads connector, API route and dashboard button.
 
 ## [v1.0.0] — 2026-12-23
 

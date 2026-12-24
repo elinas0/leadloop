@@ -9,6 +9,7 @@ vi.mock("./api", () => ({
   fetchLeads: vi.fn(),
   fetchLead: vi.fn(),
   importCsv: vi.fn(),
+  importOpenleadsCsv: vi.fn(),
   sendFirstEmail: vi.fn(),
   startCalls: vi.fn(),
 }));
@@ -95,6 +96,14 @@ beforeEach(() => {
     duplicates: 0,
     skipped_no_contact: 0,
     skipped_empty: 0,
+  });
+  api.importOpenleadsCsv.mockResolvedValue({
+    rows_read: 4,
+    added: 4,
+    duplicates: 0,
+    skipped_no_phone: 0,
+    skipped_empty: 0,
+    phones_not_converted: 0,
   });
 });
 
@@ -248,6 +257,69 @@ describe("leadloop dashboard", () => {
       "Imported leads.csv: added 10, duplicates skipped 0."
     );
     await waitFor(() => expect(api.fetchLeads).toHaveBeenCalledTimes(2));
+  });
+
+  it("imports an openleads leads.csv file and shows the counts", async () => {
+    await renderApp();
+
+    const file = new File(
+      ["name,phone,business_key\nBlue Ridge Roofing LLC,(540) 555-0101,key1\n"],
+      "leads.csv",
+      { type: "text/csv" }
+    );
+    fireEvent.change(screen.getByTestId("import-openleads-input"), {
+      target: { files: [file] },
+    });
+
+    await waitFor(() => expect(api.importOpenleadsCsv).toHaveBeenCalledTimes(1));
+    expect(api.importOpenleadsCsv.mock.calls[0][0]).toBe(file);
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "Imported openleads file leads.csv: added 4, duplicates skipped 0, skipped (no phone) 0."
+    );
+    await waitFor(() => expect(api.fetchLeads).toHaveBeenCalledTimes(2));
+  });
+
+  it("reports openleads phones that were not converted to E.164", async () => {
+    api.importOpenleadsCsv.mockResolvedValue({
+      rows_read: 4,
+      added: 4,
+      duplicates: 0,
+      skipped_no_phone: 1,
+      skipped_empty: 0,
+      phones_not_converted: 4,
+    });
+    await renderApp();
+
+    const file = new File(
+      ["name,phone,business_key\nBlue Ridge Roofing LLC,(540) 555-0101,key1\n"],
+      "leads.csv",
+      { type: "text/csv" }
+    );
+    fireEvent.change(screen.getByTestId("import-openleads-input"), {
+      target: { files: [file] },
+    });
+
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "Imported openleads file leads.csv: added 4, duplicates skipped 0, skipped (no phone) 1. Phones not converted to E.164: 4."
+    );
+  });
+
+  it("shows the API error when an openleads file is not valid", async () => {
+    api.importOpenleadsCsv.mockRejectedValue(
+      new Error("This is not an openleads leads.csv file: missing column(s) phone, business_key. For a plain lead list use: leadloop import <file>.")
+    );
+    await renderApp();
+
+    const file = new File(["name,email\nAda,ada@example.com\n"], "leads.csv", {
+      type: "text/csv",
+    });
+    fireEvent.change(screen.getByTestId("import-openleads-input"), {
+      target: { files: [file] },
+    });
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "not an openleads leads.csv file"
+    );
   });
 
   it("shows an error when the list fails to load", async () => {

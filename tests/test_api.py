@@ -12,6 +12,7 @@ from leadloop.api import create_app
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SAMPLE_CSV = REPO_ROOT / "examples" / "sample_leads.csv"
+OPENLEADS_CSV = REPO_ROOT / "examples" / "openleads_leads.csv"
 
 
 @pytest.fixture()
@@ -56,6 +57,7 @@ def test_openapi_lists_the_routes(client):
         "/leads",
         "/leads/{lead_id}",
         "/leads/import",
+        "/leads/import-openleads",
         "/send",
         "/calls",
     }
@@ -259,6 +261,117 @@ def test_import_non_utf8_file_returns_400(client):
     )
     assert response.status_code == 400
     assert "UTF-8" in response.json()["detail"]
+
+
+# --- openleads import -------------------------------------------------------
+
+def upload_openleads(client: TestClient, params=None, name: str = "leads.csv"):
+    data = OPENLEADS_CSV.read_bytes()
+    return client.post(
+        "/leads/import-openleads",
+        params=params or {},
+        files={"file": (name, data, "text/csv")},
+    )
+
+
+def test_import_openleads_upload_adds_rows_and_history(client):
+    response = upload_openleads(client, params={"country": "US"})
+    assert response.status_code == 200
+    assert response.json() == {
+        "rows_read": 4,
+        "added": 4,
+        "duplicates": 0,
+        "skipped_no_phone": 0,
+        "skipped_empty": 0,
+        "phones_not_converted": 0,
+    }
+
+    leads = client.get("/leads").json()
+    assert len(leads) == 4
+    first = leads[0]
+    assert first["name"] == "Dana"
+    assert first["company"] == "Blue Ridge Roofing LLC"
+    assert first["phone"] == "+15405550101"
+    assert first["email"] is None
+    assert first["source"] == "openleads"
+
+    history = client.get("/leads/1").json()["events"]
+    assert [event["type"] for event in history] == ["imported"]
+    assert history[0]["message"].startswith("Imported from openleads (score 80,")
+
+
+def test_import_openleads_upload_without_country_reports_unconverted(client):
+    response = upload_openleads(client)
+    assert response.status_code == 200
+    body = response.json()
+    assert body["added"] == 4
+    assert body["phones_not_converted"] == 4
+    assert client.get("/leads/1").json()["phone"] == "(540) 555-0101"
+
+
+def test_import_openleads_upload_uses_env_country(client, monkeypatch):
+    monkeypatch.setenv("LEADLOOP_DEFAULT_COUNTRY", "US")
+    response = upload_openleads(client)
+    assert response.status_code == 200
+    assert response.json()["phones_not_converted"] == 0
+    assert client.get("/leads/1").json()["phone"] == "+15405550101"
+
+
+def test_import_openleads_upload_can_set_source(client):
+    response = upload_openleads(client, params={"source": "roanoke_run"})
+    assert response.status_code == 200
+    assert client.get("/leads/1").json()["source"] == "roanoke_run"
+
+
+def test_import_openleads_same_file_twice_skips_duplicates(client):
+    upload_openleads(client, params={"country": "US"})
+    second = upload_openleads(client, params={"country": "US"})
+    assert second.status_code == 200
+    assert second.json()["added"] == 0
+    assert second.json()["duplicates"] == 4
+    assert len(client.get("/leads").json()) == 4
+
+
+def test_import_openleads_plain_csv_returns_400(client):
+    response = client.post(
+        "/leads/import-openleads",
+        files={"file": ("sample_leads.csv", SAMPLE_CSV.read_bytes(), "text/csv")},
+    )
+    assert response.status_code == 400
+    detail = response.json()["detail"]
+    assert "not an openleads leads.csv file" in detail
+    assert "leadloop import" in detail
+
+
+def test_import_openleads_bad_country_returns_400(client):
+    response = upload_openleads(client, params={"country": "XX"})
+    assert response.status_code == 400
+    assert "Unsupported country" in response.json()["detail"]
+
+
+def test_import_openleads_empty_file_returns_400(client):
+    response = client.post(
+        "/leads/import-openleads",
+        files={"file": ("empty.csv", b"", "text/csv")},
+    )
+    assert response.status_code == 400
+    assert "empty" in response.json()["detail"].lower()
+
+
+def test_import_openleads_non_utf8_file_returns_400(client):
+    response = client.post(
+        "/leads/import-openleads",
+        files={"file": ("binary.csv", b"\xff\xfe\x00\x01", "text/csv")},
+    )
+    assert response.status_code == 400
+    assert "UTF-8" in response.json()["detail"]
+
+
+def test_import_openleads_demo_flow_over_http(client):
+    assert upload_openleads(client, params={"country": "US"}).json()["added"] == 4
+    assert client.post("/send", json={"channel": "sms"}).json()["sent"] == 4
+    assert client.post("/calls", json={}).json()["called"] == 4
+    assert client.get("/summary").json()["total"] == 4
 
 
 # --- send ------------------------------------------------------------------

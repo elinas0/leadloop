@@ -7,6 +7,7 @@ from .openleads import (
     import_openleads,
     map_openleads_row,
     read_openleads_csv,
+    read_openleads_text,
 )
 
 __all__ = [
@@ -16,4 +17,5 @@ __all__ = [
     "import_openleads",
     "map_openleads_row",
     "read_openleads_csv",
+    "read_openleads_text",
 ]

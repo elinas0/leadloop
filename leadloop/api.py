@@ -19,6 +19,11 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from . import __version__
+from .connectors.openleads import (
+    DEFAULT_SOURCE,
+    import_openleads,
+    read_openleads_text,
+)
 from .db import connect, db_path_from_env, init_db
 from .events import get_events
 from .importer import import_leads, read_csv_text
@@ -62,6 +67,15 @@ class ImportOut(BaseModel):
     duplicates: int
     skipped_no_contact: int
     skipped_empty: int
+
+
+class OpenleadsImportOut(BaseModel):
+    rows_read: int
+    added: int
+    duplicates: int
+    skipped_no_phone: int
+    skipped_empty: int
+    phones_not_converted: int
 
 
 class SendIn(BaseModel):
@@ -245,6 +259,56 @@ def create_app(
             duplicates=result.duplicates,
             skipped_no_contact=result.skipped_no_contact,
             skipped_empty=result.skipped_empty,
+        )
+
+    @app.post("/leads/import-openleads", response_model=OpenleadsImportOut)
+    async def import_openleads_file(
+        file: UploadFile = File(..., description="The leads.csv file made by openleads."),
+        source: str | None = Query(
+            None, description="Where the list came from (default: openleads)."
+        ),
+        country: str | None = Query(
+            None,
+            description=(
+                "Two-letter country code for local phone numbers, for example US "
+                "(default: LEADLOOP_DEFAULT_COUNTRY)."
+            ),
+        ),
+        conn: sqlite3.Connection = Depends(get_conn),
+    ) -> OpenleadsImportOut:
+        """Import the leads.csv file made by openleads. Duplicate phones are skipped."""
+        data = await file.read()
+        try:
+            text = data.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            raise HTTPException(
+                status_code=400,
+                detail="The file must be CSV text saved as UTF-8.",
+            )
+        try:
+            rows = read_openleads_text(text)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+        active_country = (
+            country or os.environ.get("LEADLOOP_DEFAULT_COUNTRY", "")
+        ).strip() or None
+        try:
+            result = import_openleads(
+                conn,
+                rows,
+                source=source or DEFAULT_SOURCE,
+                country=active_country,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        return OpenleadsImportOut(
+            rows_read=result.total_rows,
+            added=result.added,
+            duplicates=result.duplicates,
+            skipped_no_phone=result.skipped_no_phone,
+            skipped_empty=result.skipped_empty,
+            phones_not_converted=result.phones_not_converted,
         )
 
     @app.post("/send", response_model=SendOut)

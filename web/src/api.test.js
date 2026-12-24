@@ -82,6 +82,24 @@ describe("api helpers", () => {
     expect(options.body.get("file")).toBe(file);
   });
 
+  it("uploads an openleads CSV file as form data", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ added: 4 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const file = new File(
+      ["name,phone,business_key\nBlue Ridge Roofing LLC,(540) 555-0101,key1\n"],
+      "leads.csv",
+      { type: "text/csv" }
+    );
+
+    await api.importOpenleadsCsv(file);
+
+    const [url, options] = fetchMock.mock.calls[0];
+    expect(url).toBe("/leads/import-openleads");
+    expect(options.method).toBe("POST");
+    expect(options.body).toBeInstanceOf(FormData);
+    expect(options.body.get("file")).toBe(file);
+  });
+
   it("throws the detail message from an error response", async () => {
     vi.stubGlobal(
       "fetch",

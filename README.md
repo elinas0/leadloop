@@ -178,6 +178,8 @@ The `imported` event of each lead keeps the facts from the openleads row, for ex
 
 The whole flow works in demo mode: import the example file (`examples/openleads_leads.csv`), clean, send SMS and call. Because openleads leads have no email, use `--channel sms` for first contact; `--channel email` skips them and counts them under `Skipped (no email address)`.
 
+**From the dashboard and the API:** use the **Import openleads CSV** button on the dashboard, or `POST /leads/import-openleads` (see [HTTP API](#http-api)). The dashboard button uses `LEADLOOP_DEFAULT_COUNTRY` for the phone country; set it in `.env` (for example `LEADLOOP_DEFAULT_COUNTRY=US`). If no country is set, the notice says how many phones were not converted to E.164.
+
 ## Cleaning rules (`leadloop clean`)
 
 `leadloop clean` checks every lead with status `new` or `bad_data`. It does not touch other leads, for example leads already contacted.
@@ -417,6 +419,7 @@ The API uses the same database and the same pipeline functions as the command li
 | `GET /leads` | Lists leads, oldest first. Options: `status` (for example `new`, `contacted`, `called`), `limit` (1–1000, default 100), `offset` (default 0). |
 | `GET /leads/{id}` | One lead, with its full history in `events` (oldest first). Returns 404 when the lead does not exist. |
 | `POST /leads/import` | Upload a CSV file as a form field named `file`. Optional `?source=NAME`. Returns the counts: `rows_read`, `added`, `duplicates`, `skipped_no_contact`, `skipped_empty`. |
+| `POST /leads/import-openleads` | Upload the `leads.csv` file made by openleads as a form field named `file`. Optional `?source=NAME` (default `openleads`) and `?country=CC` (for example `US`; default `LEADLOOP_DEFAULT_COUNTRY`). Returns the counts: `rows_read`, `added`, `duplicates`, `skipped_no_phone`, `skipped_empty`, `phones_not_converted`. A plain CSV list gets 400. |
 | `POST /send` | Body: `{"channel": "email" or "sms", "template": "first_touch", "limit": N}` — all fields are optional. Sends to `new` leads and returns the counts and `lead_ids`. |
 | `POST /calls` | Body: `{"limit": N}` (optional; an empty body works). Calls `contacted` leads with a phone (demo mode) and returns the counts and `lead_ids`. |
 | `POST /voice/twilio` | Twilio voice webhook. Query: `lead_id`, `step` (0 starts the call; `N` sends the answer to question `N - 1`). Form field: `SpeechResult`. Returns TwiML (XML). Needs `leadloop serve`, and `LEADLOOP_PUBLIC_URL` when the signature check is on. |
@@ -428,6 +431,7 @@ The API uses the same database and the same pipeline functions as the command li
 ```bash
 curl http://127.0.0.1:8000/health
 curl -F "file=@examples/sample_leads.csv" http://127.0.0.1:8000/leads/import
+curl -F "file=@examples/openleads_leads.csv" "http://127.0.0.1:8000/leads/import-openleads?country=US"
 curl -X POST -H "Content-Type: application/json" -d '{"channel": "email"}' http://127.0.0.1:8000/send
 curl -X POST -H "Content-Type: application/json" -d '{}' http://127.0.0.1:8000/calls
 curl http://127.0.0.1:8000/leads/1
@@ -441,6 +445,7 @@ The dashboard lives in `web/`. It is one page that uses the API routes above:
 
 - **Summary cards**: total leads, new, contacted, interested, not interested. Leads move to interested or not interested after a call, so the cards show the call outcomes.
 - **Import CSV** button: upload a list from the page.
+- **Import openleads CSV** button: upload the `leads.csv` file made by openleads from the page. The notice shows rows added, duplicates skipped, rows skipped for no phone, and (when a country is not set) phones not converted to E.164.
 - **Leads table** with a status filter. Click a row to open the **lead panel** with the contact details and the full history.
 - **Send first email** and **Start calls** buttons. Each one asks you to confirm first, then shows the result.
 
@@ -578,7 +583,7 @@ pytest
 
 The dev extra includes pytest, FastAPI, its test client (httpx), python-multipart for the API tests and PyYAML for the Docker file tests.
 
-The tests include `tests/test_openleads.py` for the openleads connector: read the file, map the fields, skip duplicates, clean and run the demo flow.
+The tests include `tests/test_openleads.py` for the openleads connector (read the file, map the fields, skip duplicates, clean and run the demo flow) and route tests for `POST /leads/import-openleads` in `tests/test_api.py`.
 
 **On GitHub:** the workflow in `.github/workflows/tests.yml` runs these Python tests (on Python 3.10 and 3.12), the dashboard tests (plus the dashboard build) and a Docker Compose smoke test on every push. The tests cover the real SMTP, Twilio SMS and Twilio voice drivers with fake servers and fake HTTP replies, so no real account is needed.
 
@@ -586,7 +591,7 @@ The tests include `tests/test_openleads.py` for the openleads connector: read th
 
 - [x] Project skeleton, CLI and lead model
 - [x] CSV import with duplicate check
-- [x] openleads connector (`leadloop import-openleads`)
+- [x] openleads connector (`leadloop import-openleads`, `POST /leads/import-openleads`, dashboard button)
 - [x] SQLite database and sample file
 - [x] Cleaning: email and phone format check, bad-row flag, E.164 phone format
 - [x] Events table and lead history (`leadloop history`)

@@ -29,6 +29,7 @@ The function commits.
 from __future__ import annotations
 
 import csv
+import io
 import sqlite3
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -76,6 +77,34 @@ class OpenleadsImportResult:
     lead_ids: list[int] = field(default_factory=list)
 
 
+def _read_handle(handle) -> list[dict[str, str]]:
+    """Read openleads rows from an open text file (or text stream)."""
+    reader = csv.DictReader(handle)
+    if reader.fieldnames is None:
+        raise ValueError("The CSV file is empty or has no header row.")
+
+    header = {(name or "").strip().lower() for name in reader.fieldnames}
+    missing = [column for column in REQUIRED_COLUMNS if column not in header]
+    if missing:
+        raise ValueError(
+            "This is not an openleads leads.csv file: missing column(s) "
+            + ", ".join(missing)
+            + ". For a plain lead list use: leadloop import <file>."
+        )
+
+    rows: list[dict[str, str]] = []
+    for raw in reader:
+        row = {column: "" for column in OPENLEADS_COLUMNS}
+        for raw_name, value in raw.items():
+            if raw_name is None:
+                continue
+            name = raw_name.strip().lower()
+            if name in row:
+                row[name] = (value or "").strip()
+        rows.append(row)
+    return rows
+
+
 def read_openleads_csv(path: str | Path) -> list[dict[str, str]]:
     """Read an openleads ``leads.csv`` file and return one dict per row.
 
@@ -85,33 +114,12 @@ def read_openleads_csv(path: str | Path) -> list[dict[str, str]]:
     """
     path = Path(path)
     with path.open(newline="", encoding="utf-8-sig") as handle:
-        reader = csv.DictReader(handle)
-        if reader.fieldnames is None:
-            raise ValueError("The CSV file is empty or has no header row.")
+        return _read_handle(handle)
 
-        header = {(name or "").strip().lower() for name in reader.fieldnames}
-        missing = [column for column in REQUIRED_COLUMNS if column not in header]
-        if missing:
-            raise ValueError(
-                "This is not an openleads leads.csv file: missing column(s) "
-                + ", ".join(missing)
-                + ". For a plain lead list use: leadloop import <file>."
-            )
 
-        rows: list[dict[str, str]] = []
-        for raw in reader:
-            row = {
-                column: ""
-                for column in OPENLEADS_COLUMNS
-            }
-            for raw_name, value in raw.items():
-                if raw_name is None:
-                    continue
-                name = raw_name.strip().lower()
-                if name in row:
-                    row[name] = (value or "").strip()
-            rows.append(row)
-        return rows
+def read_openleads_text(text: str) -> list[dict[str, str]]:
+    """Read openleads rows from text, for example the body of an uploaded file."""
+    return _read_handle(io.StringIO(text, newline=""))
 
 
 def map_openleads_row(
