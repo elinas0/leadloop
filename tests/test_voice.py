@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import os
+from datetime import datetime
 from pathlib import Path
 from xml.etree import ElementTree
 
@@ -431,7 +432,8 @@ def test_twilio_calls_are_placed_and_lead_stays_called_until_webhook(conn):
     calls = []
     driver = twilio_driver(calls)
 
-    summary = run_calls(conn, driver=driver)
+    # Inside the default calling hours (9:00 to 18:00), whatever the clock says.
+    summary = run_calls(conn, driver=driver, now=datetime(2026, 12, 23, 10, 0))
 
     assert summary.driver == "twilio"
     assert summary.called == 8
@@ -448,7 +450,7 @@ def test_failed_real_call_leaves_lead_contacted(conn):
     contacted_leads(conn)
     driver = twilio_driver([], reply=(500, "server error"))
 
-    summary = run_calls(conn, driver=driver)
+    summary = run_calls(conn, driver=driver, now=datetime(2026, 12, 23, 10, 0))
 
     assert summary.called == 0
     assert summary.failed == 8
@@ -460,7 +462,11 @@ def test_failed_real_call_leaves_lead_contacted(conn):
     assert events[-1].message == "Call failed: Twilio error: HTTP 500: server error"
 
     # A later run can try the same leads again.
-    retry = run_calls(conn, driver=twilio_driver([], reply=(201, '{"sid": "CA1"}')))
+    retry = run_calls(
+        conn,
+        driver=twilio_driver([], reply=(201, '{"sid": "CA1"}')),
+        now=datetime(2026, 12, 23, 10, 0),
+    )
     assert retry.called == 8
 
 
@@ -594,6 +600,10 @@ def test_cli_call_with_twilio_driver_places_calls(tmp_path, capsys, monkeypatch,
     monkeypatch.setenv("LEADLOOP_TWILIO_FROM", "+15550109999")
     monkeypatch.setenv("LEADLOOP_PUBLIC_URL", "https://abc.ngrok.app")
     monkeypatch.delenv("LEADLOOP_EMAIL_DRIVER", raising=False)
+    # Inside the default calling hours (9:00 to 18:00), whatever the clock says.
+    monkeypatch.setattr(
+        "leadloop.limits.local_now", lambda: datetime(2026, 12, 23, 10, 0)
+    )
 
     code = main(["call", "--limit", "2", "--db", str(db)])
     out = capsys.readouterr().out
