@@ -10,6 +10,7 @@ from pathlib import Path
 from . import __version__
 from .cleaning import clean_leads
 from .config import load_dotenv
+from .connectors.openleads import DEFAULT_SOURCE, import_openleads, read_openleads_csv
 from .db import connect, db_path_from_env, init_db
 from .events import get_events
 from .importer import import_leads, read_csv
@@ -46,6 +47,37 @@ def build_parser() -> argparse.ArgumentParser:
         "--source",
         default="",
         help="Where the list came from (default: the CSV file name).",
+    )
+
+    p_openleads = sub.add_parser(
+        "import-openleads",
+        help=(
+            "Import a leads.csv file made by openleads "
+            "(business leads with phone numbers)."
+        ),
+    )
+    p_openleads.add_argument(
+        "file", type=Path, help="Path to the leads.csv file made by openleads."
+    )
+    p_openleads.add_argument(
+        "--db",
+        type=Path,
+        default=None,
+        help="Path to the database file (default: LEADLOOP_DB or leadloop.db).",
+    )
+    p_openleads.add_argument(
+        "--source",
+        default=DEFAULT_SOURCE,
+        help=f"Where the list came from (default: {DEFAULT_SOURCE}).",
+    )
+    p_openleads.add_argument(
+        "--country",
+        default="",
+        help=(
+            "Two-letter country code for local phone numbers that have no "
+            "country code, for example US or NG "
+            "(default: LEADLOOP_DEFAULT_COUNTRY)."
+        ),
     )
 
     p_clean = sub.add_parser(
@@ -187,6 +219,48 @@ def cmd_import(args: argparse.Namespace) -> int:
         print(f"  Skipped (no email or phone): {result.skipped_no_contact}")
     if result.skipped_empty:
         print(f"  Skipped (empty rows): {result.skipped_empty}")
+    return 0
+
+
+def cmd_import_openleads(args: argparse.Namespace) -> int:
+    if not args.file.is_file():
+        print(f"Error: file not found: {args.file}", file=sys.stderr)
+        return 1
+
+    try:
+        rows = read_openleads_csv(args.file)
+    except (ValueError, UnicodeDecodeError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
+    db_path = args.db or Path(db_path_from_env())
+    country = args.country or os.environ.get("LEADLOOP_DEFAULT_COUNTRY", "")
+    conn = connect(db_path)
+    try:
+        init_db(conn)
+        try:
+            result = import_openleads(
+                conn, rows, source=args.source, country=country or None
+            )
+        except ValueError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+    finally:
+        conn.close()
+
+    print(f"Imported openleads leads from {args.file} into {db_path}")
+    print(f"  Rows read: {result.total_rows}")
+    print(f"  Added: {result.added}")
+    print(f"  Duplicates skipped: {result.duplicates}")
+    if result.skipped_no_phone:
+        print(f"  Skipped (no phone): {result.skipped_no_phone}")
+    if result.skipped_empty:
+        print(f"  Skipped (empty rows): {result.skipped_empty}")
+    if result.phones_not_converted:
+        print(
+            "  Phones not converted to E.164 (kept as written): "
+            f"{result.phones_not_converted}"
+        )
     return 0
 
 
@@ -368,6 +442,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "import":
         return cmd_import(args)
+    if args.command == "import-openleads":
+        return cmd_import_openleads(args)
     if args.command == "clean":
         return cmd_clean(args)
     if args.command == "send":

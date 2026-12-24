@@ -2,6 +2,26 @@
 
 All notable changes to leadloop are in this file.
 
+## [Unreleased]
+
+### Added
+
+- openleads connector: `leadloop import-openleads FILE [--country CC] [--source NAME]`
+  imports the `leads.csv` file made by
+  [openleads](https://github.com/elinas0/openleads).
+  - Maps the business `name` to `company` and `owner_first_name` to `name`.
+  - Converts local phones to E.164 when `--country` (or
+    `LEADLOOP_DEFAULT_COUNTRY`) is given; keeps the number as written otherwise.
+  - Skips duplicates by phone, rows with no phone and empty rows, and counts
+    each case in the output.
+  - Writes the openleads score, category, website and business key into the
+    `imported` event of each lead.
+  - Rejects a plain CSV lead list with a message that points to
+    `leadloop import`.
+- `leadloop/connectors/openleads.py`, the sample file
+  `examples/openleads_leads.csv` and tests in `tests/test_openleads.py`.
+- README section: openleads connector.
+
 ## [v1.0.0] — 2026-12-23
 
 Version 1.0.0. The full lead-to-call pipeline works in demo mode and with

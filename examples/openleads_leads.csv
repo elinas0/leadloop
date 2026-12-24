@@ -1,0 +1,5 @@
+name,category,street,city,state,phone,website,owner_first_name,business_key,domain,has_website,domain_resolves,has_mx,score
+Blue Ridge Roofing LLC,roofing,12 Oak St,Roanoke,VA,(540) 555-0101,,Dana,943ce766df298627,,False,False,False,80
+Green Edge Landscaping,landscaping,5 Elm Ct,Vinton,VA,540-555-0108,,Priya,6253cd7dde59ba7c,,False,False,False,73
+Valley Tree Care,tree service,48 Pine Rd,Salem,VA,540-555-0102,http://valleytree-example.invalid,Marcus,72b9ebb90098f9e1,valleytree-example.invalid,True,False,False,65
+Summit Plumbing,plumbing,9 Mill Ave,Roanoke,VA,540 555 0103,,,cc2a9312e47b1846,,False,False,65

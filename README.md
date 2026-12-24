@@ -4,13 +4,13 @@
 
 `leadloop` is for small sales teams, agencies and automation builders who want a clear, self-hosted path from a lead list to a call result — with no lock-in to one vendor.
 
-> **Status:** version 1.0.0. Import, cleaning, the lead history, the full pipeline in **demo mode** (fake email, SMS and calls), the real email driver (SMTP), the real SMS driver (Twilio), the real voice driver (Twilio), the hourly message limit and calling hours, the HTTP API with its `/docs` page and the React dashboard work now. There is no demo video; see [Screenshots](#screenshots) for the demo run. See [Roadmap](#roadmap).
+> **Status:** version 1.0.0. Import, cleaning, the lead history, the full pipeline in **demo mode** (fake email, SMS and calls), the real email driver (SMTP), the real SMS driver (Twilio), the real voice driver (Twilio), the hourly message limit and calling hours, the HTTP API with its `/docs` page, the React dashboard and the **openleads connector** (`leadloop import-openleads`) work now. There is no demo video; see [Screenshots](#screenshots) for the demo run. See [Roadmap](#roadmap).
 
 ---
 
 ## What it does
 
-1. **Import** leads from a CSV file. *(works now)*
+1. **Import** leads from a CSV file, or from the `leads.csv` file made by [openleads](https://github.com/elinas0/openleads). *(works now)*
 2. **Clean** the list: check email and phone format, make all phones one standard format (E.164), and flag bad rows. *(works now)*
 3. **Contact**: send the first email or SMS from a template. *(works now; real email over SMTP, real SMS over Twilio, or demo mode)*
 4. **Call**: run a short 2–3 question script and save the answers. *(works now; Twilio driver for real calls, fake driver in demo mode)*
@@ -146,6 +146,37 @@ Header names are not case-sensitive. Extra columns are ignored. Missing columns 
 
 **Duplicates:** a row is skipped when its email or its phone number is already saved, from an earlier import or from an earlier row in the same file. Email addresses are compared in lower case.
 **No contact:** a row with no email and no phone is skipped and counted in the output. Empty rows are skipped too.
+
+## openleads connector (`leadloop import-openleads`)
+
+[openleads](https://github.com/elinas0/openleads) takes open data, removes chains, government, schools and unions, checks websites, scores the rest and writes `leads.csv`. `leadloop import-openleads FILE` reads that file and turns each row into one lead. This is the easiest way to get a list of real, scored local businesses into leadloop.
+
+```bash
+leadloop import-openleads out/leads.csv --country US
+leadloop clean --country US
+leadloop send --channel sms --limit 5     # demo mode by default
+leadloop call --limit 5
+```
+
+The openleads file has these columns: `name, category, street, city, state, phone, website, owner_first_name, business_key, domain, has_website, domain_resolves, has_mx, score`. The connector maps them like this:
+
+| leadloop field | comes from |
+|----------------|------------|
+| `name` | `owner_first_name` (empty when the row has no owner name) |
+| `company` | `name` (the business name) |
+| `phone` | `phone`, made E.164 when you give `--country` |
+| `email` | empty: openleads does not collect email addresses |
+| `role` | empty |
+| `source` | `openleads` (change it with `--source NAME`) |
+
+The `imported` event of each lead keeps the facts from the openleads row, for example: `Imported from openleads (score 80, roofing, no website in the data, key 943ce766df298627)`.
+
+- **Phone country:** give `--country US` (or another two-letter code, or set `LEADLOOP_DEFAULT_COUNTRY`) so local numbers like `(540) 555-0101` become E.164. Without a country, the phone stays as written and the output counts it under `Phones not converted to E.164 (kept as written)`. `leadloop clean` checks those phones later.
+- **Duplicates:** a row is skipped when its phone number is already saved, from an earlier import or from an earlier row in the same file. After the first import, the same file adds 0 leads.
+- **No phone:** openleads has no email, so a row with no phone is skipped and counted under `Skipped (no phone)`.
+- **Wrong file:** a plain CSV lead list gets an error that says to use `leadloop import <file>` instead.
+
+The whole flow works in demo mode: import the example file (`examples/openleads_leads.csv`), clean, send SMS and call. Because openleads leads have no email, use `--channel sms` for first contact; `--channel email` skips them and counts them under `Skipped (no email address)`.
 
 ## Cleaning rules (`leadloop clean`)
 
@@ -524,10 +555,11 @@ Event types:
 | `leadloop/` | Python package: lead model (`models.py`), database (`db.py`), import (`importer.py`), cleaning (`cleaning.py`), events/history (`events.py`), pipeline (`pipeline.py`), rate limit and calling hours (`limits.py`), call script and TwiML (`voice.py`), HTTP API (`api.py`), drivers (`drivers/`), command line (`cli.py`) |
 | `leadloop/drivers/` | The driver interfaces (`base.py`), the fake drivers for demo mode (`fake.py`), the real SMTP email driver (`smtp_email.py`), the real Twilio SMS driver (`twilio_sms.py`) and the real Twilio voice driver (`twilio_voice.py`) |
 | `leadloop/config.py` | Reads a local `.env` file into the environment |
+| `leadloop/connectors/` | Connectors that import another tool's output: `openleads.py` reads the openleads `leads.csv` file |
 | `web/` | The React dashboard (Vite): page, API helpers and tests. Built files go to `web/dist` (not in git) |
-| `examples/` | Sample CSV with fake leads and the editable call script (`call_script.json`) |
+| `examples/` | Sample CSV with fake leads, a sample openleads `leads.csv` file (`openleads_leads.csv`) and the editable call script (`call_script.json`) |
 | `Dockerfile`, `docker-compose.yml`, `docker/nginx.conf` | The Docker Compose stack: API, dashboard (nginx) and the database volume |
-| `tests/` | pytest tests for the model, import, cleaning, events, pipeline, limits, API, SMTP email, Twilio SMS, Twilio voice and the Docker files |
+| `tests/` | pytest tests for the model, import, the openleads connector, cleaning, events, pipeline, limits, API, SMTP email, Twilio SMS, Twilio voice and the Docker files |
 
 **Database:** SQLite, one file (`leadloop.db` by default). The `leads` table has: `id`, `name`, `email`, `phone`, `company`, `role`, `source`, `status`, `clean_note`, `created_at`, `updated_at`. Email and phone are unique where present. `clean_note` holds a short reason when a value was cleared or the row was marked `bad_data`.
 
@@ -546,12 +578,15 @@ pytest
 
 The dev extra includes pytest, FastAPI, its test client (httpx), python-multipart for the API tests and PyYAML for the Docker file tests.
 
+The tests include `tests/test_openleads.py` for the openleads connector: read the file, map the fields, skip duplicates, clean and run the demo flow.
+
 **On GitHub:** the workflow in `.github/workflows/tests.yml` runs these Python tests (on Python 3.10 and 3.12), the dashboard tests (plus the dashboard build) and a Docker Compose smoke test on every push. The tests cover the real SMTP, Twilio SMS and Twilio voice drivers with fake servers and fake HTTP replies, so no real account is needed.
 
 ## Roadmap
 
 - [x] Project skeleton, CLI and lead model
 - [x] CSV import with duplicate check
+- [x] openleads connector (`leadloop import-openleads`)
 - [x] SQLite database and sample file
 - [x] Cleaning: email and phone format check, bad-row flag, E.164 phone format
 - [x] Events table and lead history (`leadloop history`)
